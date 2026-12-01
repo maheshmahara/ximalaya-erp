@@ -1,156 +1,180 @@
-import React from "react";
-import Link from "next/link";
+"use client";
 
-const MODULES = [
-  {
-    title: "Lot Traceability (Public)",
-    desc: "Scan-ready farm-to-cup origin pages with PostGIS cadastral parcels and SCA cupping scores.",
-    href: "/lot/PK-2083-GUL-001",
-    badge: "Public QR",
-    color: "amber",
-    icon: "🗺️",
-  },
-  {
-    title: "Field Intake Station",
-    desc: "Mobile-first cherry collection with real-time weighing scale and farmer payouts.",
-    href: "/intake/mobile",
-    badge: "Field Ops",
-    color: "emerald",
-    icon: "⚖️",
-  },
-  {
-    title: "Spatial Cadastral Map",
-    desc: "Interactive PostGIS cadastral plot boundaries and deforestation cut-off overlays.",
-    href: "/traceability/map",
-    badge: "GIS / EUDR",
-    color: "blue",
-    icon: "🛰️",
-  },
-  {
-    title: "Dry & Wet Milling",
-    desc: "Batch fermentation tracking, parchment hulling, and sorting yield reconciliation.",
-    href: "/milling",
-    badge: "Processing",
-    color: "orange",
-    icon: "⚙️",
-  },
-  {
-    title: "Live Artisan Roasting",
-    desc: "Real-time thermal RoR curve telemetry and Agtron color classification.",
-    href: "/roasting/live",
-    badge: "Roastery",
-    color: "red",
-    icon: "🔥",
-  },
-  {
-    title: "SCA Cupping & QC",
-    desc: "Specialty Coffee Association standardized sensory evaluation and defect profiling.",
-    href: "/roasting/cupping",
-    badge: "Quality Lab",
-    color: "purple",
-    icon: "☕",
-  },
-  {
-    title: "Warehouse & Green Inventory",
-    desc: "GrainPro pallet tracking, moisture drift monitoring, and physical inventory audits.",
-    href: "/warehouse",
-    badge: "Inventory",
-    color: "cyan",
-    icon: "📦",
-  },
-  {
-    title: "Packaging & 24-Up Labeling",
-    desc: "Zebra & laser sheet label printing with cryptographically verifiable QR codes.",
-    href: "/packaging",
-    badge: "Packaging",
-    color: "yellow",
-    icon: "🏷️",
-  },
-  {
-    title: "EUDR Compliance Engine",
-    desc: "Regulation (EU) 2023/1115 Article 4 Due Diligence Statements and CRS84 GeoJSON export.",
-    href: "/api/compliance/eudr/statement",
-    badge: "Customs API",
-    color: "teal",
-    icon: "🇪🇺",
-    external: true,
-  },
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { useAuth } from "@/context/AuthContext";
+
+interface Summary {
+  procurement: {
+    total_cherry_intake_kg: number;
+    active_farmers_count: number;
+    grade_a_percentage: number;
+  };
+  financials: {
+    currency: string;
+    pending_sync_liabilities: number;
+    average_price_per_kg: number;
+  };
+  warehouse_mass_balance: {
+    fresh_cherry_kg: number;
+    wet_parchment_kg: number;
+    dry_parchment_kg: number;
+    milled_green_beans_kg: number;
+    roasted_whole_beans_kg: number;
+    packaged_drip_boxes: number;
+  };
+}
+
+const kg = (n: number) => `${Math.round(n).toLocaleString("en-IN")} kg`;
+const num = (n: number) => Math.round(n).toLocaleString("en-IN");
+
+const STAGES: { key: keyof Summary["warehouse_mass_balance"]; label: string; unit: "kg" | "boxes"; href: string }[] = [
+  { key: "fresh_cherry_kg", label: "Fresh cherry", unit: "kg", href: "/procurement" },
+  { key: "wet_parchment_kg", label: "Wet parchment", unit: "kg", href: "/milling" },
+  { key: "dry_parchment_kg", label: "Dry parchment", unit: "kg", href: "/milling" },
+  { key: "milled_green_beans_kg", label: "Green beans", unit: "kg", href: "/warehouse" },
+  { key: "roasted_whole_beans_kg", label: "Roasted", unit: "kg", href: "/roasting" },
+  { key: "packaged_drip_boxes", label: "Drip boxes", unit: "boxes", href: "/packaging" },
 ];
 
+const ACTIONS = [
+  { title: "Record cherry intake", desc: "Weigh a farmer's delivery and log the payout.", href: "/intake/mobile" },
+  { title: "Check the store", desc: "Green-bean stock, moisture and allocations.", href: "/warehouse" },
+  { title: "Start a roast", desc: "Live curve from the roaster, then drop and settle.", href: "/roasting/live" },
+  { title: "Cup a lot", desc: "SCA score sheet and defects for QC.", href: "/roasting/cupping" },
+  { title: "Make a sale", desc: "Point of sale with 13% VAT invoice.", href: "/sales/pos" },
+  { title: "Trace a lot", desc: "The public page a customer sees from the QR code.", href: "/lot/PK-2083-GUL-001" },
+];
+
+function greeting() {
+  const h = new Date().getHours();
+  if (h < 12) return "Good morning";
+  if (h < 17) return "Good afternoon";
+  return "Good evening";
+}
+
 export default function HomePage() {
+  const { user } = useAuth();
+  const [data, setData] = useState<Summary | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [apiUp, setApiUp] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    fetch("/api/analytics/dashboard")
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then(setData)
+      .catch(() => setFailed(true));
+    fetch("/healthz")
+      .then((r) => setApiUp(r.ok))
+      .catch(() => setApiUp(false));
+  }, []);
+
+  const firstName = user?.full_name?.split(" ")[0];
+  const mb = data?.warehouse_mass_balance;
+
   return (
-    <div className="min-h-screen bg-neutral-950 text-white p-6 sm:p-10">
-      <div className="max-w-7xl mx-auto space-y-8">
-        {/* Hero Section */}
-        <div className="border border-neutral-800 rounded-3xl bg-neutral-900/60 backdrop-blur p-8 sm:p-12 shadow-2xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 -mt-10 -mr-10 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-          <div className="relative z-10 max-w-3xl space-y-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-semibold uppercase tracking-wider">
-              <span>● Production Node Active</span>
-              <span className="text-neutral-500">|</span>
-              <span>103.254.186.194:55555</span>
-            </div>
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight">
-              Ximalaya Specialty Coffee ERP
-            </h1>
-            <p className="text-neutral-400 text-base sm:text-lg leading-relaxed">
-              Enterprise farm-to-cup traceability, PostGIS cadastral polygon verification,
-              and automated EUDR Article 4 Due Diligence for Himalayan single-origin coffees.
-            </p>
-          </div>
+    <div className="mx-auto max-w-6xl space-y-10 px-4 py-8 sm:px-8 sm:py-10">
+      {/* Greeting */}
+      <section className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl text-ink sm:text-4xl">
+            {greeting()}
+            {firstName ? `, ${firstName}` : ""}
+          </h1>
+          <p className="mt-1 text-muted">Here is where the coffee is today, from cherry to cup.</p>
+        </div>
+        <div className="flex items-center gap-2 rounded-full border border-line bg-paper px-3 py-1 text-xs text-muted">
+          <span
+            className={`h-2 w-2 rounded-full ${
+              apiUp === null ? "bg-line-strong" : apiUp ? "bg-leaf" : "bg-cherry"
+            }`}
+          />
+          {apiUp === null ? "Checking system" : apiUp ? "System online" : "API not responding"}
+        </div>
+      </section>
+
+      {/* Coffee flow */}
+      <section>
+        <div className="mb-3 flex items-baseline justify-between">
+          <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-muted">Coffee on hand</h2>
+          {data && <span className="text-xs text-muted">Sample figures until live stock is connected</span>}
         </div>
 
-        {/* Modules Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {MODULES.map((mod) => (
+        {failed ? (
+          <div className="rounded-2xl border border-cherry/30 bg-cherry-soft px-5 py-4 text-sm text-cherry">
+            Stock figures could not be loaded. The API may be restarting; try again in a minute.
+          </div>
+        ) : (
+          <ol className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {STAGES.map((s, i) => (
+              <li key={s.key}>
+                <Link
+                  href={s.href}
+                  className="group block h-full rounded-2xl border border-line bg-paper p-4 transition-colors hover:border-roast/40"
+                >
+                  <div className="flex items-center gap-2 text-xs text-muted">
+                    <span className="grid h-5 w-5 place-items-center rounded-full bg-roast-soft text-[10px] font-semibold text-roast">
+                      {i + 1}
+                    </span>
+                    {s.label}
+                  </div>
+                  <div className="tabular mt-3 font-display text-2xl text-ink">
+                    {mb ? num(mb[s.key]) : "—"}
+                  </div>
+                  <div className="text-xs text-muted">{s.unit}</div>
+                </Link>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      {/* Key numbers */}
+      {data && (
+        <section className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-2xl border border-line bg-paper p-5">
+            <div className="text-sm text-muted">Cherry bought this season</div>
+            <div className="tabular mt-2 font-display text-3xl text-ink">{kg(data.procurement.total_cherry_intake_kg)}</div>
+            <div className="mt-1 text-sm text-muted">
+              from {num(data.procurement.active_farmers_count)} farmers · {data.procurement.grade_a_percentage}% grade A
+            </div>
+          </div>
+          <div className="rounded-2xl border border-line bg-paper p-5">
+            <div className="text-sm text-muted">Average price paid</div>
+            <div className="tabular mt-2 font-display text-3xl text-ink">
+              रु {num(data.financials.average_price_per_kg)}
+              <span className="text-base text-muted"> / kg</span>
+            </div>
+            <div className="mt-1 text-sm text-muted">fresh cherry, farm gate</div>
+          </div>
+          <div className="rounded-2xl border border-honey/30 bg-honey-soft p-5">
+            <div className="text-sm text-honey">Farmer payouts waiting</div>
+            <div className="tabular mt-2 font-display text-3xl text-ink">
+              रु {num(data.financials.pending_sync_liabilities)}
+            </div>
+            <Link href="/procurement" className="mt-1 inline-block text-sm font-medium text-roast hover:underline">
+              Review payouts →
+            </Link>
+          </div>
+        </section>
+      )}
+
+      {/* Quick actions */}
+      <section>
+        <h2 className="mb-3 text-sm font-semibold uppercase tracking-[0.12em] text-muted">What do you want to do?</h2>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {ACTIONS.map((a) => (
             <Link
-              key={mod.title}
-              href={mod.href}
-              target={mod.external ? "_blank" : undefined}
-              className="group border border-neutral-800/80 hover:border-amber-500/50 rounded-2xl bg-neutral-900/40 hover:bg-neutral-900/80 p-6 transition-all duration-200 flex flex-col justify-between shadow-lg hover:shadow-amber-500/5"
+              key={a.href}
+              href={a.href}
+              className="group rounded-2xl border border-line bg-paper p-5 transition-colors hover:border-roast/40 hover:bg-roast-soft/30"
             >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-3xl p-2.5 rounded-xl bg-neutral-800/60 border border-neutral-700/50 inline-block">
-                    {mod.icon}
-                  </span>
-                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-md border border-neutral-700 bg-neutral-800 text-neutral-300">
-                    {mod.badge}
-                  </span>
-                </div>
-                <h3 className="text-lg font-bold group-hover:text-amber-400 transition-colors">
-                  {mod.title}
-                </h3>
-                <p className="text-sm text-neutral-400 leading-normal">
-                  {mod.desc}
-                </p>
-              </div>
-              <div className="mt-6 flex items-center gap-2 text-xs font-medium text-amber-500 group-hover:translate-x-1 transition-transform">
-                <span>Open module</span>
-                <span>→</span>
-              </div>
+              <div className="font-semibold text-ink group-hover:text-roast">{a.title}</div>
+              <p className="mt-1 text-sm text-muted">{a.desc}</p>
             </Link>
           ))}
         </div>
-
-        {/* System Diagnostics Bar */}
-        <div className="border border-neutral-800 rounded-2xl bg-neutral-900/30 p-4 flex flex-wrap items-center justify-between text-xs text-neutral-400 gap-4">
-          <div className="flex items-center gap-4">
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-emerald-500"></span> PostGIS DB: <strong className="text-neutral-200">Connected</strong>
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-emerald-500"></span> Redis: <strong className="text-neutral-200">Healthy</strong>
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-emerald-500"></span> EUDR Compliance: <strong className="text-neutral-200">Article 4 Verified</strong>
-            </span>
-          </div>
-          <div className="font-mono text-[11px] text-neutral-500">
-            Reg (EU) 2023/1115 • ISO 19115 CRS84
-          </div>
-        </div>
-      </div>
+      </section>
     </div>
   );
 }

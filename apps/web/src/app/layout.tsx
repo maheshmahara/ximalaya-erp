@@ -1,27 +1,19 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/context/AuthContext";
-import Header from "@/components/layout/Header";
-
-const inter = Inter({ subsets: ["latin"] });
+import AppShell from "@/components/layout/AppShell";
 
 export const metadata: Metadata = {
-  title: "Ximalaya Coffee ERP - Specialty Traceability & EUDR Compliance",
-  description: "End-to-end farm-to-cup traceability and EUDR verification engine for Himalayan specialty coffee.",
+  title: "Ximalaya Coffee ERP",
+  description: "Farm-to-cup traceability, processing, roasting and sales for Ximalaya Coffee.",
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className={`${inter.className} bg-neutral-950 text-neutral-100 min-h-screen flex flex-col`}>
+      <body className="min-h-screen bg-cream text-ink">
         <AuthProvider>
-          <Header />
-          <main className="flex-1">{children}</main>
+          <AppShell>{children}</AppShell>
         </AuthProvider>
       </body>
     </html>

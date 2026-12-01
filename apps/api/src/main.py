@@ -2,6 +2,7 @@ from apps.api.src.modules.procurement_advanced_router import router as procureme
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from apps.api.src.modules.procurement.spatial_router import router as spatial_router
+from apps.api.src.modules.procurement.router import router as procurement_intake_router
 from apps.api.src.modules.sales.router import router as sales_router
 from apps.api.src.modules.traceability.router import router as traceability_router
 from apps.api.src.modules.analytics.router import router as analytics_router
@@ -57,3 +58,5 @@ for r in module_routers:
 app.include_router(compliance_router, prefix="/api")
 
 app.include_router(procurement_advanced_router)
+# Field intake: /api/procurement/intakes, /api/procurement/suppliers
+app.include_router(procurement_intake_router, prefix="/api")

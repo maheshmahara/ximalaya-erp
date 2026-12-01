@@ -1,372 +1,836 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { 
-  saveOfflineIntake, 
-  getPendingIntakes, 
-  getAllLocalIntakes, 
-  markIntakeSynced, 
-  IntakeRecord 
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  saveOfflineIntake,
+  getPendingIntakes,
+  getAllLocalIntakes,
+  markIntakeUploaded,
+  markIntakeFailed,
+  markIntakeForRetry,
+  IntakeRecord,
 } from '@/lib/offlineStore';
 import { useSerialScale } from '@/lib/useSerialScale';
-import SignaturePad from '@/components/SignaturePad';
-import { apiClient } from '@/lib/api';
+import { gradeCherry, GRADE_LABEL, PULP_DEADLINE_HOURS, Grade } from '@/lib/grading';
 
-export default function MobileIntakePage() {
-  const [isOnline, setIsOnline] = useState<boolean>(true);
-  const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [records, setRecords] = useState<IntakeRecord[]>([]);
+// ---------- types & small helpers ----------
 
-  // Hardware Web Serial Scale
-  const scale = useSerialScale(9600);
+interface Supplier {
+  id: string;
+  supplier_code: string;
+  full_name: string;
+  phone_number: string;
+  supplier_type: string;
+  district: string;
+}
 
-  // Form Fields
-  const [farmerName, setFarmerName] = useState('Sita Gurung');
-  const [farmerPhone, setFarmerPhone] = useState('+977-9847123456');
-  const [plotRef, setPlotRef] = useState('PLOT-GUL-042');
-  const [harvestHoursAgo, setHarvestHoursAgo] = useState<number>(3.5);
-  const [grossWeight, setGrossWeight] = useState<number>(65.0);
-  const [tareWeight, setTareWeight] = useState<number>(2.5);
-  const [brix, setBrix] = useState<number>(22.0);
-  const [floatersPct, setFloatersPct] = useState<number>(1.5);
-  const [baseRate, setBaseRate] = useState<number>(100.0);
-  const [signatureData, setSignatureData] = useState<string | null>(null);
+interface Plot {
+  id: string;
+  plot_label: string;
+  area_hectares: number | string;
+  is_eudr_verified: boolean;
+}
 
-  // Calculations
-  const netWeight = Math.max(0, grossWeight - tareWeight);
-  const isGradeAPremium = brix >= 21.0 && floatersPct <= 2.0;
-  const premium = isGradeAPremium ? 8.0 : 0.0;
-  const finalRate = baseRate + premium;
-  const totalPayout = netWeight * finalRate;
-  const isBreached = harvestHoursAgo > 8.0;
+const VARIETIES = [
+  { value: 'RED_CHERRY', label: 'Fresh red cherry' },
+  { value: 'DRY_CHERRY', label: 'Dry cherry' },
+  { value: 'PARCHMENT', label: 'Parchment' },
+];
+
+const HOUR_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12];
+const STEPS = ['Farmer', 'Weigh', 'Quality', 'Confirm'];
+
+const rs = (n: number) => `रु ${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const r = (n: number, d: number) => Number(n.toFixed(d));
+
+function readCache<T>(key: string, fallback: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v ? (JSON.parse(v) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeCache(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage full or blocked: lists simply won't be cached */
+  }
+}
+
+const GRADE_STYLE: Record<Grade, string> = {
+  GRADE_A: 'bg-leaf-soft text-leaf border-leaf/30',
+  GRADE_B: 'bg-honey-soft text-honey border-honey/30',
+  GRADE_C: 'bg-cherry-soft text-cherry border-cherry/30',
+};
+
+// ---------- small UI pieces ----------
+
+function BigButton(
+  props: React.ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'primary' | 'quiet' }
+) {
+  const { tone = 'primary', className = '', ...rest } = props;
+  const toneCls =
+    tone === 'primary'
+      ? 'bg-roast text-cream hover:bg-ink disabled:bg-line-strong disabled:text-paper'
+      : 'border border-line bg-paper text-ink hover:border-line-strong disabled:opacity-50';
+  return (
+    <button
+      {...rest}
+      className={`min-h-14 rounded-2xl px-5 text-base font-semibold transition-colors ${toneCls} ${className}`}
+    />
+  );
+}
+
+function Stepper({
+  label,
+  value,
+  onChange,
+  step,
+  min = 0,
+  unit,
+  decimals,
+}: {
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+  step: number;
+  min?: number;
+  unit: string;
+  decimals: number;
+}) {
+  const set = (v: number) => onChange(r(Math.max(min, v), decimals));
+  return (
+    <div className="rounded-2xl border border-line bg-paper p-4">
+      <div className="text-sm text-muted">{label}</div>
+      <div className="mt-2 flex items-center gap-3">
+        <button
+          type="button"
+          aria-label={`Less ${label}`}
+          onClick={() => set(value - step)}
+          className="grid h-12 w-12 place-items-center rounded-xl border border-line text-2xl text-ink active:bg-roast-soft"
+        >
+          −
+        </button>
+        <input
+          inputMode="decimal"
+          value={value}
+          onChange={(e) => set(parseFloat(e.target.value) || 0)}
+          className="tabular h-12 w-full min-w-0 rounded-xl border border-line bg-cream text-center font-display text-2xl text-ink focus:border-roast focus:outline-none"
+        />
+        <button
+          type="button"
+          aria-label={`More ${label}`}
+          onClick={() => set(value + step)}
+          className="grid h-12 w-12 place-items-center rounded-xl border border-line text-2xl text-ink active:bg-roast-soft"
+        >
+          +
+        </button>
+        <span className="w-8 text-sm text-muted">{unit}</span>
+      </div>
+    </div>
+  );
+}
+
+function SignatureField({ onChange }: { onChange: (png: string | null) => void }) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  const drawing = useRef(false);
+  const [signed, setSigned] = useState(false);
 
   useEffect(() => {
-    setIsOnline(navigator.onLine);
-    const handleOnline = () => { setIsOnline(true); triggerSync(); };
-    const handleOffline = () => setIsOnline(false);
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
-    loadRecords();
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
+    const c = ref.current;
+    if (!c) return;
+    const ratio = window.devicePixelRatio || 1;
+    c.width = c.offsetWidth * ratio;
+    c.height = c.offsetHeight * ratio;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(ratio, ratio);
+    ctx.strokeStyle = '#2a1c13';
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
   }, []);
 
-  async function loadRecords() {
+  const point = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const b = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - b.left, y: e.clientY - b.top };
+  };
+
+  return (
+    <div className="rounded-2xl border border-line bg-paper p-4">
+      <div className="flex items-center justify-between">
+        <div className="text-sm text-muted">Farmer signature</div>
+        {signed && (
+          <button
+            type="button"
+            className="text-sm font-medium text-roast"
+            onClick={() => {
+              const c = ref.current;
+              c?.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+              setSigned(false);
+              onChange(null);
+            }}
+          >
+            Clear
+          </button>
+        )}
+      </div>
+      <canvas
+        ref={ref}
+        className="mt-2 h-36 w-full touch-none rounded-xl border border-dashed border-line-strong bg-cream"
+        onPointerDown={(e) => {
+          const ctx = e.currentTarget.getContext('2d');
+          const p = point(e);
+          ctx?.beginPath();
+          ctx?.moveTo(p.x, p.y);
+          drawing.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (!drawing.current) return;
+          const ctx = e.currentTarget.getContext('2d');
+          const p = point(e);
+          ctx?.lineTo(p.x, p.y);
+          ctx?.stroke();
+          if (!signed) setSigned(true);
+        }}
+        onPointerUp={(e) => {
+          if (!drawing.current) return;
+          drawing.current = false;
+          onChange(e.currentTarget.toDataURL('image/png'));
+        }}
+      />
+      {!signed && <div className="mt-1 text-xs text-muted">Ask the farmer to sign with a finger.</div>}
+    </div>
+  );
+}
+
+// ---------- page ----------
+
+export default function FieldIntakePage() {
+  const scale = useSerialScale(9600);
+
+  // connectivity & journal
+  const [online, setOnline] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [records, setRecords] = useState<IntakeRecord[]>([]);
+
+  // reference data
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [plots, setPlots] = useState<Plot[]>([]);
+  const [listNote, setListNote] = useState<string | null>(null);
+
+  // wizard
+  const [step, setStep] = useState(0);
+  const [query, setQuery] = useState('');
+  const [farmer, setFarmer] = useState<Supplier | null>(null);
+  const [plotId, setPlotId] = useState<string | null>(null);
+  const [variety, setVariety] = useState('RED_CHERRY');
+  const [gross, setGross] = useState(0);
+  const [tare, setTare] = useState(0);
+  const [hours, setHours] = useState(3);
+  const [brix, setBrix] = useState(20);
+  const [floaters, setFloaters] = useState(2);
+  const [defects, setDefects] = useState(1);
+  const [baseRate, setBaseRate] = useState(100);
+  const [signature, setSignature] = useState<string | null>(null);
+  const [saved, setSaved] = useState<IntakeRecord | null>(null);
+
+  const net = Math.max(0, r(gross - tare, 3));
+  const g = useMemo(
+    () => gradeCherry({ hoursSincePicking: hours, brix, floatersPct: floaters, defectPct: defects, baseRate }),
+    [hours, brix, floaters, defects, baseRate]
+  );
+  const payout = r(net * g.ratePerKg, 2);
+  const waiting = records.filter((x) => x.syncStatus === 'PENDING').length;
+  const failed = records.filter((x) => x.syncStatus === 'FAILED').length;
+
+  const loadRecords = useCallback(async () => {
     try {
-      const data = await getAllLocalIntakes();
-      setRecords(data);
+      setRecords(await getAllLocalIntakes());
     } catch (e) {
-      console.error('Failed to read IndexedDB', e);
+      console.error('Could not read the device journal', e);
     }
-  }
+  }, []);
 
-  const captureScaleGross = () => {
-    if (scale.liveWeight !== null) {
-      setGrossWeight(scale.liveWeight);
+  // Farmers: from the server when online, otherwise from the last saved copy.
+  const loadSuppliers = useCallback(async () => {
+    const cached = readCache<Supplier[]>('xcc_suppliers', []);
+    if (cached.length) setSuppliers(cached);
+    try {
+      const res = await fetch('/api/procurement/suppliers');
+      if (!res.ok) throw new Error(String(res.status));
+      const list: Supplier[] = await res.json();
+      setSuppliers(list);
+      writeCache('xcc_suppliers', list);
+      setListNote(list.length ? null : 'No farmers are registered yet.');
+    } catch {
+      setListNote(cached.length ? 'Offline: showing the farmer list saved on this tablet.' : 'Farmer list not available. Connect once to download it.');
     }
-  };
+  }, []);
 
-  const captureScaleTare = () => {
-    if (scale.liveWeight !== null) {
-      setTareWeight(scale.liveWeight);
-    }
-  };
-
-  async function triggerSync() {
-    if (!navigator.onLine || isSyncing) return;
-    setIsSyncing(true);
-
+  const sync = useCallback(async () => {
+    if (!navigator.onLine) return;
+    setSyncing(true);
     try {
       const pending = await getPendingIntakes();
       for (const item of pending) {
-        const res = await apiClient('/api/v1/procurement/intake', {
-          method: 'POST',
-          body: JSON.stringify({
-            farmer_name: item.farmerName,
-            plot_code: item.plotRef,
-            gross_weight_kg: item.grossWeightKg,
-            tare_weight_kg: item.tareWeightKg,
-            brix: item.brix,
-            floaters_pct: item.floatersPct,
-            harvest_timestamp: item.harvestTimestamp
-          }),
-        });
-
-        if (res.status === 200 || res.status === 201) {
-          await markIntakeSynced(item.localId);
+        if (!item.supplierId) {
+          await markIntakeFailed(item.localId, 'Old record without a registered farmer');
+          continue;
+        }
+        let res: Response;
+        try {
+          res = await fetch('/api/procurement/intakes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              idempotency_key: item.localId,
+              supplier_id: item.supplierId,
+              plot_id: item.plotId || null,
+              raw_variety: item.rawVariety || 'RED_CHERRY',
+              harvest_timestamp: item.harvestTimestamp,
+              gross_weight_kg: r(item.grossWeightKg, 3),
+              tare_weight_kg: r(item.tareWeightKg, 3),
+              brix_reading: r(item.brix, 1),
+              floaters_pct: r(item.floatersPct, 2),
+              defect_pct: r(item.defectPct ?? 0, 2),
+              base_rate_npr: r(item.baseRatePerKg, 2),
+            }),
+          });
+        } catch {
+          break; // network dropped: keep the rest PENDING and try again later
+        }
+        if (res.ok) {
+          const d = await res.json();
+          await markIntakeUploaded(item.localId, {
+            lotCode: d.master_lot_code,
+            grade: d.assigned_grade,
+            payoutRs: Number(d.total_payout_npr),
+          });
+        } else if (res.status >= 500) {
+          break; // server trouble: retry later
+        } else {
+          const d = await res.json().catch(() => ({}));
+          const msg = typeof d.detail === 'string' ? d.detail : `Rejected (${res.status})`;
+          await markIntakeFailed(item.localId, msg);
         }
       }
-      await loadRecords();
-    } catch (err) {
-      console.warn('Sync attempt encountered network pause', err);
     } finally {
-      setIsSyncing(false);
+      setSyncing(false);
+      loadRecords();
     }
+  }, [loadRecords]);
+
+  useEffect(() => {
+    setOnline(navigator.onLine);
+    setBaseRate(readCache<number>('xcc_base_rate', 100));
+    const up = () => {
+      setOnline(true);
+      sync();
+      loadSuppliers();
+    };
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    loadRecords();
+    loadSuppliers();
+    if (navigator.onLine) sync();
+    return () => {
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, [loadRecords, loadSuppliers, sync]);
+
+  // Plots of the chosen farmer
+  useEffect(() => {
+    if (!farmer) return;
+    const key = `xcc_plots_${farmer.id}`;
+    setPlots(readCache<Plot[]>(key, []));
+    setPlotId(null);
+    fetch(`/api/procurement/suppliers/${farmer.id}/plots`)
+      .then((res) => (res.ok ? res.json() : Promise.reject()))
+      .then((list: Plot[]) => {
+        setPlots(list);
+        writeCache(key, list);
+        if (list.length === 1) setPlotId(list[0].id);
+      })
+      .catch(() => {});
+  }, [farmer]);
+
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return suppliers.slice(0, 8);
+    return suppliers
+      .filter(
+        (s) =>
+          s.full_name.toLowerCase().includes(q) ||
+          s.phone_number.includes(q) ||
+          s.supplier_code.toLowerCase().includes(q)
+      )
+      .slice(0, 8);
+  }, [query, suppliers]);
+
+  const canNext = [!!farmer, net > 0, true, !!signature][step];
+
+  function resetForNext() {
+    setStep(0);
+    setFarmer(null);
+    setQuery('');
+    setPlots([]);
+    setPlotId(null);
+    setGross(0);
+    setTare(0);
+    setSignature(null);
+    setSaved(null);
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (isBreached) {
-      if (!confirm('Harvest cutoff exceeds 8-hour window! Proceed with QA Quarantine flag?')) {
-        return;
-      }
-    }
-
+  async function save() {
+    if (!farmer) return;
     const now = new Date();
-    const harvestDate = new Date(now.getTime() - harvestHoursAgo * 60 * 60 * 1000);
-
-    const newRecord: IntakeRecord = {
-      localId: `LOCAL-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      farmerName,
-      farmerPhone,
-      plotRef,
-      harvestTimestamp: harvestDate.toISOString(),
+    const plot = plots.find((p) => p.id === plotId);
+    const rec: IntakeRecord = {
+      localId: `TAB-${now.getTime()}-${Math.floor(Math.random() * 100000)}`,
+      supplierId: farmer.id,
+      supplierCode: farmer.supplier_code,
+      farmerName: farmer.full_name,
+      farmerPhone: farmer.phone_number,
+      plotId: plotId,
+      plotRef: plot?.plot_label || 'No plot',
+      rawVariety: variety,
+      harvestTimestamp: new Date(now.getTime() - hours * 3600_000).toISOString(),
       intakeTimestamp: now.toISOString(),
-      grossWeightKg: grossWeight,
-      tareWeightKg: tareWeight,
-      netWeightKg: netWeight,
+      grossWeightKg: gross,
+      tareWeightKg: tare,
+      netWeightKg: net,
       brix,
-      floatersPct,
+      floatersPct: floaters,
+      defectPct: defects,
       baseRatePerKg: baseRate,
-      premiumPerKg: premium,
-      totalPayoutRs: totalPayout,
+      premiumPerKg: g.grade === 'GRADE_A' ? 8 : 0,
+      grade: g.grade,
+      ratePerKg: g.ratePerKg,
+      totalPayoutRs: payout,
+      signaturePng: signature,
       syncStatus: 'PENDING',
     };
-
-    await saveOfflineIntake(newRecord);
+    await saveOfflineIntake(rec);
+    setSaved(rec);
     await loadRecords();
-
-    if (navigator.onLine) {
-      triggerSync();
-    }
+    if (navigator.onLine) sync();
   }
 
+  // ---------- render ----------
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-4 font-sans">
-      {/* Header Bar */}
-      <header className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-3 rounded-2xl bg-slate-900/80 border border-slate-800 backdrop-blur-md mb-4 gap-2">
-        <div className="flex items-center space-x-2">
-          <span className={`w-3 h-3 rounded-full ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            {isOnline ? 'Cloud Link Active' : 'Offline Mode (IndexedDB)'}
-          </span>
+    <div className="mx-auto max-w-xl px-4 pb-16 pt-5 sm:px-6">
+      {/* Status bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm ${
+            online ? 'bg-leaf-soft text-leaf' : 'bg-honey-soft text-honey'
+          }`}
+        >
+          <span className={`h-2 w-2 rounded-full ${online ? 'bg-leaf' : 'bg-honey'}`} />
+          {online ? 'Online' : 'Offline – saving on this tablet'}
+        </span>
+        <button
+          type="button"
+          onClick={() => sync()}
+          disabled={!online || syncing || (waiting === 0 && failed === 0)}
+          className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
+            waiting > 0 ? 'border-honey/40 bg-honey-soft text-honey' : 'border-line bg-paper text-muted'
+          }`}
+        >
+          {syncing
+            ? 'Uploading…'
+            : waiting > 0
+            ? `${waiting} waiting to upload`
+            : 'All uploaded'}
+        </button>
+        {failed > 0 && (
+          <span className="rounded-full bg-cherry-soft px-3 py-1.5 text-sm text-cherry">{failed} need attention</span>
+        )}
+        <button
+          type="button"
+          onClick={scale.isConnected ? scale.disconnect : scale.connect}
+          className={`ml-auto inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
+            scale.isConnected ? 'border-leaf/40 bg-leaf-soft text-leaf' : 'border-line bg-paper text-ink'
+          }`}
+        >
+          <span className={`h-2 w-2 rounded-full ${scale.isConnected ? 'bg-leaf' : 'bg-line-strong'}`} />
+          {scale.isConnected ? 'Scale connected' : 'Connect scale'}
+        </button>
+      </div>
+
+      <h1 className="mt-6 font-display text-3xl text-ink">Cherry intake</h1>
+
+      {/* Progress */}
+      {!saved && (
+        <ol className="mt-4 grid grid-cols-4 gap-2" aria-label="Steps">
+          {STEPS.map((label, i) => (
+            <li key={label}>
+              <button
+                type="button"
+                disabled={i > step}
+                onClick={() => setStep(i)}
+                className="w-full text-left"
+                aria-current={i === step ? 'step' : undefined}
+              >
+                <div className={`h-1.5 rounded-full ${i <= step ? 'bg-roast' : 'bg-line'}`} />
+                <div className={`mt-1.5 text-xs ${i === step ? 'font-semibold text-ink' : 'text-muted'}`}>
+                  {i + 1}. {label}
+                </div>
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      <div className="mt-6 space-y-4">
+        {/* Saved confirmation */}
+        {saved && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-leaf/30 bg-leaf-soft p-5">
+              <div className="font-display text-2xl text-ink">Saved</div>
+              <p className="mt-1 text-leaf">
+                {saved.farmerName} · {saved.netWeightKg} kg · {rs(saved.totalPayoutRs)}
+              </p>
+              <p className="mt-2 text-sm text-ink/70">
+                {online
+                  ? 'Uploading now. The lot code appears in the list below once the server accepts it.'
+                  : 'Kept on this tablet. It uploads automatically when the internet is back.'}
+              </p>
+            </div>
+            <BigButton className="w-full" onClick={resetForNext}>
+              Next delivery
+            </BigButton>
+          </div>
+        )}
+
+        {/* Step 1: farmer */}
+        {!saved && step === 0 && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-line bg-paper p-4">
+              <label htmlFor="farmer-search" className="text-sm text-muted">
+                Find the farmer by name, phone or code
+              </label>
+              <input
+                id="farmer-search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="e.g. Sita or 9847…"
+                className="mt-2 h-14 w-full rounded-xl border border-line bg-cream px-4 text-lg text-ink focus:border-roast focus:outline-none"
+              />
+              {listNote && <p className="mt-2 text-sm text-honey">{listNote}</p>}
+              <ul className="mt-3 divide-y divide-line">
+                {matches.map((s) => (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      onClick={() => setFarmer(s)}
+                      className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left ${
+                        farmer?.id === s.id ? 'bg-roast-soft' : 'hover:bg-cream'
+                      }`}
+                    >
+                      <span>
+                        <span className="block font-semibold text-ink">{s.full_name}</span>
+                        <span className="block text-sm text-muted">
+                          {s.phone_number} · {s.district} · {s.supplier_code}
+                        </span>
+                      </span>
+                      {farmer?.id === s.id && <span className="text-sm font-semibold text-roast">Selected</span>}
+                    </button>
+                  </li>
+                ))}
+                {suppliers.length > 0 && matches.length === 0 && (
+                  <li className="px-3 py-3 text-sm text-muted">No farmer matches “{query}”.</li>
+                )}
+              </ul>
+            </div>
+
+            {farmer && (
+              <div className="rounded-2xl border border-line bg-paper p-4">
+                <div className="text-sm text-muted">Plot</div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {plots.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setPlotId(p.id)}
+                      className={`min-h-12 rounded-xl border px-4 text-sm ${
+                        plotId === p.id ? 'border-roast bg-roast-soft font-semibold text-roast' : 'border-line text-ink'
+                      }`}
+                    >
+                      {p.plot_label}
+                      {p.is_eudr_verified ? '' : ' · not verified'}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setPlotId(null)}
+                    className={`min-h-12 rounded-xl border px-4 text-sm ${
+                      plotId === null ? 'border-roast bg-roast-soft font-semibold text-roast' : 'border-line text-muted'
+                    }`}
+                  >
+                    No plot / not sure
+                  </button>
+                </div>
+
+                <div className="mt-4 text-sm text-muted">What is delivered</div>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  {VARIETIES.map((v) => (
+                    <button
+                      key={v.value}
+                      type="button"
+                      onClick={() => setVariety(v.value)}
+                      className={`min-h-12 rounded-xl border px-2 text-sm ${
+                        variety === v.value ? 'border-roast bg-roast-soft font-semibold text-roast' : 'border-line text-ink'
+                      }`}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Step 2: weigh */}
+        {!saved && step === 1 && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-line bg-paper p-5 text-center">
+              <div className="text-sm text-muted">
+                {scale.isConnected ? (scale.isStable ? 'Scale reading · stable' : 'Scale reading · settling…') : 'Scale not connected'}
+              </div>
+              <div className="tabular mt-2 font-display text-6xl text-ink sm:text-7xl">
+                {scale.isConnected && scale.liveWeight !== null ? scale.liveWeight.toFixed(1) : '—'}
+                <span className="ml-2 text-2xl text-muted">kg</span>
+              </div>
+              {scale.isConnected ? (
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  <BigButton
+                    disabled={scale.liveWeight === null}
+                    onClick={() => scale.liveWeight !== null && setGross(r(scale.liveWeight, 3))}
+                  >
+                    Capture full crate
+                  </BigButton>
+                  <BigButton
+                    tone="quiet"
+                    disabled={scale.liveWeight === null}
+                    onClick={() => scale.liveWeight !== null && setTare(r(scale.liveWeight, 3))}
+                  >
+                    Capture empty crate
+                  </BigButton>
+                </div>
+              ) : (
+                <BigButton tone="quiet" className="mt-4 w-full" onClick={scale.connect}>
+                  Connect scale (Chrome or Edge)
+                </BigButton>
+              )}
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Stepper label="Full crate (gross)" value={gross} onChange={setGross} step={0.5} unit="kg" decimals={3} />
+              <Stepper label="Empty crate (tare)" value={tare} onChange={setTare} step={0.5} unit="kg" decimals={3} />
+            </div>
+
+            <div className="flex items-baseline justify-between rounded-2xl bg-roast-soft px-5 py-4">
+              <span className="text-roast">Net cherry</span>
+              <span className="tabular font-display text-3xl text-ink">{net.toFixed(1)} kg</span>
+            </div>
+            {gross > 0 && tare >= gross && (
+              <p className="text-sm text-cherry">The empty crate weighs as much as the full one. Check the readings.</p>
+            )}
+          </div>
+        )}
+
+        {/* Step 3: quality */}
+        {!saved && step === 2 && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-line bg-paper p-4">
+              <div className="text-sm text-muted">Hours since picking</div>
+              <div className="mt-2 grid grid-cols-5 gap-2">
+                {HOUR_CHOICES.map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => setHours(h)}
+                    className={`min-h-12 rounded-xl border text-base ${
+                      hours === h
+                        ? h > PULP_DEADLINE_HOURS
+                          ? 'border-cherry bg-cherry-soft font-semibold text-cherry'
+                          : 'border-roast bg-roast-soft font-semibold text-roast'
+                        : 'border-line text-ink'
+                    }`}
+                  >
+                    {h > PULP_DEADLINE_HOURS ? `${h}h+` : `${h}h`}
+                  </button>
+                ))}
+              </div>
+              {hours > PULP_DEADLINE_HOURS && (
+                <p className="mt-2 text-sm text-cherry">
+                  Over {PULP_DEADLINE_HOURS} hours: cannot be Grade A and goes to commercial processing.
+                </p>
+              )}
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Stepper label="Brix" value={brix} onChange={setBrix} step={0.5} unit="°Bx" decimals={1} />
+              <Stepper label="Floaters" value={floaters} onChange={setFloaters} step={0.5} unit="%" decimals={2} />
+              <Stepper label="Defects" value={defects} onChange={setDefects} step={0.5} unit="%" decimals={2} />
+            </div>
+
+            <div className={`flex items-center justify-between rounded-2xl border px-5 py-4 ${GRADE_STYLE[g.grade]}`}>
+              <div>
+                <div className="font-display text-2xl">{GRADE_LABEL[g.grade]}</div>
+                <div className="text-sm opacity-80">{g.reason}</div>
+              </div>
+              <div className="tabular font-display text-2xl">
+                {rs(g.ratePerKg)}
+                <span className="text-sm"> /kg</span>
+              </div>
+            </div>
+            <p className="text-xs text-muted">
+              Grade A: Brix 18 or more, floaters 5% or less, defects 3% or less, within {PULP_DEADLINE_HOURS} hours.
+              Grade B: Brix 15+, floaters up to 12%. Otherwise Grade C.
+            </p>
+          </div>
+        )}
+
+        {/* Step 4: confirm & sign */}
+        {!saved && step === 3 && farmer && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-line bg-paper p-5">
+              <div className="font-semibold text-ink">{farmer.full_name}</div>
+              <div className="text-sm text-muted">
+                {plots.find((p) => p.id === plotId)?.plot_label || 'No plot'} ·{' '}
+                {VARIETIES.find((v) => v.value === variety)?.label}
+              </div>
+              <dl className="mt-4 space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <dt className="text-muted">Net weight</dt>
+                  <dd className="tabular text-ink">
+                    {net.toFixed(1)} kg <span className="text-muted">({gross} − {tare})</span>
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-muted">Quality</dt>
+                  <dd className="text-ink">
+                    {GRADE_LABEL[g.grade]} · Brix {brix} · {hours}h
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-muted">Base rate today</dt>
+                  <dd className="flex items-center gap-1">
+                    <span className="text-muted">रु</span>
+                    <input
+                      inputMode="decimal"
+                      value={baseRate}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value) || 0;
+                        setBaseRate(v);
+                        writeCache('xcc_base_rate', v);
+                      }}
+                      className="tabular h-9 w-20 rounded-lg border border-line bg-cream text-right text-ink focus:border-roast focus:outline-none"
+                    />
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-muted">Rate for this lot</dt>
+                  <dd className="tabular text-ink">{rs(g.ratePerKg)} /kg</dd>
+                </div>
+              </dl>
+              <div className="mt-4 flex items-baseline justify-between border-t border-line pt-4">
+                <span className="text-ink">Pay the farmer</span>
+                <span className="tabular font-display text-4xl text-roast">{rs(payout)}</span>
+              </div>
+            </div>
+            <SignatureField onChange={setSignature} />
+          </div>
+        )}
+
+        {/* Navigation */}
+        {!saved && (
+          <div className="flex gap-2 pt-2">
+            {step > 0 && (
+              <BigButton tone="quiet" onClick={() => setStep(step - 1)} className="flex-1">
+                Back
+              </BigButton>
+            )}
+            {step < 3 ? (
+              <BigButton disabled={!canNext} onClick={() => setStep(step + 1)} className="flex-[2]">
+                Next: {STEPS[step + 1]}
+              </BigButton>
+            ) : (
+              <BigButton disabled={!canNext} onClick={save} className="flex-[2]">
+                Save delivery
+              </BigButton>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Journal */}
+      <section className="mt-10">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-muted">Deliveries on this tablet</h2>
+          <span className="text-xs text-muted">{records.length}</span>
         </div>
-
-        <div className="flex items-center space-x-2 w-full sm:w-auto justify-between sm:justify-end">
-          <button
-            onClick={scale.isConnected ? scale.disconnect : scale.connect}
-            className={`px-3 py-1.5 text-xs font-mono font-medium rounded-xl border transition-all flex items-center gap-2 ${
-              scale.isConnected 
-                ? 'bg-emerald-950/80 border-emerald-600 text-emerald-300'
-                : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
-            }`}
-          >
-            <span className={`w-2 h-2 rounded-full ${scale.isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-            {scale.isConnected ? `RS-232: ${scale.liveWeight ?? 0.0} kg` : 'Connect Scale (RS-232)'}
-          </button>
-
-          <button
-            onClick={triggerSync}
-            disabled={isSyncing || !isOnline}
-            className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-xs font-bold rounded-xl transition-all"
-          >
-            {isSyncing ? 'Syncing...' : 'Sync'}
-          </button>
-        </div>
-      </header>
-
-      {/* Main Intake Form */}
-      <main className="max-w-md mx-auto space-y-4">
-        <form onSubmit={handleSubmit} className="bg-slate-900/60 border border-slate-800 rounded-3xl p-5 shadow-2xl backdrop-blur-lg space-y-4">
-          <h1 className="text-xl font-bold tracking-tight text-white flex items-center justify-between">
-            <span>Cherry Field Intake</span>
-            <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-sky-400">
-              Ruru Sahakari
-            </span>
-          </h1>
-
-          <div className="space-y-3 text-sm">
-            <div>
-              <label className="text-xs text-slate-400">Farmer & Registered Plot</label>
-              <div className="grid grid-cols-2 gap-2 mt-1">
-                <input
-                  type="text"
-                  value={farmerName}
-                  onChange={(e) => setFarmerName(e.target.value)}
-                  className="bg-slate-800/80 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-sky-500"
-                  placeholder="Farmer Name"
-                  required
-                />
-                <select
-                  value={plotRef}
-                  onChange={(e) => setPlotRef(e.target.value)}
-                  className="bg-slate-800/80 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-sky-500"
+        <ul className="mt-3 space-y-2">
+          {records.slice(0, 30).map((x) => (
+            <li key={x.localId} className="rounded-2xl border border-line bg-paper px-4 py-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="font-medium text-ink">{x.farmerName}</div>
+                  <div className="tabular text-sm text-muted">
+                    {x.netWeightKg} kg · {rs(x.serverPayoutRs ?? x.totalPayoutRs)}
+                    {x.lotCode ? ` · ${x.lotCode}` : ''}
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                    x.syncStatus === 'SYNCED'
+                      ? 'bg-leaf-soft text-leaf'
+                      : x.syncStatus === 'FAILED'
+                      ? 'bg-cherry-soft text-cherry'
+                      : 'bg-honey-soft text-honey'
+                  }`}
                 >
-                  <option value="PLOT-GUL-042">PLOT-GUL-042 (Gulmi)</option>
-                  <option value="PLOT-GUL-043">PLOT-GUL-043 (Gulmi)</option>
-                  <option value="PLOT-PAL-101">PLOT-PAL-101 (Palpa)</option>
-                  <option value="PLOT-PAL-102">PLOT-PAL-102 (Palpa)</option>
-                </select>
-              </div>
-            </div>
-
-            {/* 8-Hour Countdown Status */}
-            <div>
-              <label className="text-xs text-slate-400">Harvest Timeline</label>
-              <div className={`p-3 rounded-xl border mt-1 flex justify-between items-center ${
-                isBreached ? 'bg-rose-950/40 border-rose-800 text-rose-300' : 'bg-emerald-950/40 border-emerald-800 text-emerald-300'
-              }`}>
-                <div>
-                  <div className="text-xs uppercase tracking-wider font-semibold">
-                    {isBreached ? 'Deadline Breached' : '8h Window Valid'}
-                  </div>
-                  <div className="text-xs opacity-75 font-mono">{harvestHoursAgo} hrs since picking</div>
-                </div>
-                <input
-                  type="range"
-                  min="0.5"
-                  max="12.0"
-                  step="0.5"
-                  value={harvestHoursAgo}
-                  onChange={(e) => setHarvestHoursAgo(parseFloat(e.target.value))}
-                  className="w-24 accent-sky-500"
-                />
-              </div>
-            </div>
-
-            {/* Weight Inputs with Direct Hardware Capture Buttons */}
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <div className="flex justify-between items-center">
-                  <label className="text-xs text-slate-400">Gross (kg)</label>
-                  {scale.isConnected && (
-                    <button
-                      type="button"
-                      onClick={captureScaleGross}
-                      className="text-[10px] text-sky-400 hover:underline font-mono"
-                    >
-                      [Capture]
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={grossWeight}
-                  onChange={(e) => setGrossWeight(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-slate-800/80 border border-slate-700 rounded-xl px-3 py-2 font-mono text-slate-100 mt-1"
-                />
-              </div>
-              <div>
-                <div className="flex justify-between items-center">
-                  <label className="text-xs text-slate-400">Tare Crate (kg)</label>
-                  {scale.isConnected && (
-                    <button
-                      type="button"
-                      onClick={captureScaleTare}
-                      className="text-[10px] text-sky-400 hover:underline font-mono"
-                    >
-                      [Capture]
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={tareWeight}
-                  onChange={(e) => setTareWeight(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-slate-800/80 border border-slate-700 rounded-xl px-3 py-2 font-mono text-slate-100 mt-1"
-                />
-              </div>
-            </div>
-
-            {/* Quality Metrics */}
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="text-xs text-slate-400">Brix Reading (°Bx)</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={brix}
-                  onChange={(e) => setBrix(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-slate-800/80 border border-slate-700 rounded-xl px-3 py-2 font-mono text-slate-100 mt-1"
-                />
-              </div>
-              <div>
-                <label className="text-xs text-slate-400">Floaters (%)</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={floatersPct}
-                  onChange={(e) => setFloatersPct(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-slate-800/80 border border-slate-700 rounded-xl px-3 py-2 font-mono text-slate-100 mt-1"
-                />
-              </div>
-            </div>
-
-            {/* Farmer Signature Pad */}
-            <SignaturePad
-              onSave={(dataUrl) => setSignatureData(dataUrl)}
-              onClear={() => setSignatureData(null)}
-            />
-          </div>
-
-          {/* Pricing Settlement Box */}
-          <div className="p-4 rounded-2xl bg-slate-800/50 border border-slate-700/60 space-y-2">
-            <div className="flex justify-between text-xs text-slate-400">
-              <span>Net Cherry Weight</span>
-              <span className="font-mono text-slate-200 font-bold">{netWeight.toFixed(2)} kg</span>
-            </div>
-            <div className="flex justify-between text-xs text-slate-400">
-              <span>Grade A Bonus (Brix &gt;= 21)</span>
-              <span className="font-mono text-emerald-400 font-bold">
-                {isGradeAPremium ? '+Rs 8.00 / kg' : 'Rs 0.00'}
-              </span>
-            </div>
-            <div className="flex justify-between text-base text-slate-100 font-bold pt-2 border-t border-slate-700">
-              <span>Farmer Settlement</span>
-              <span className="font-mono text-sky-400">Rs {totalPayout.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            className="w-full py-3 bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-bold rounded-2xl shadow-lg transition-all"
-          >
-            Record Intake (Save Locally)
-          </button>
-        </form>
-
-        {/* Local Journal */}
-        <section className="bg-slate-900/60 border border-slate-800 rounded-3xl p-5 space-y-3">
-          <div className="flex justify-between items-center">
-            <h2 className="text-sm font-bold text-slate-300 uppercase tracking-wider">Device Journal</h2>
-            <span className="text-xs text-slate-500 font-mono">{records.length} transactions</span>
-          </div>
-
-          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-            {records.map((r) => (
-              <div key={r.localId} className="p-3 bg-slate-800/40 border border-slate-800 rounded-xl flex justify-between items-center text-xs">
-                <div>
-                  <div className="font-semibold text-slate-200">{r.farmerName} — {r.plotRef}</div>
-                  <div className="font-mono text-slate-500 text-[10px]">
-                    {r.netWeightKg}kg · Rs {r.totalPayoutRs.toFixed(2)}
-                  </div>
-                </div>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-                  r.syncStatus === 'SYNCED' ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-amber-950 text-amber-400 border border-amber-800'
-                }`}>
-                  {r.syncStatus}
+                  {x.syncStatus === 'SYNCED' ? 'Uploaded' : x.syncStatus === 'FAILED' ? 'Not accepted' : 'Waiting'}
                 </span>
               </div>
-            ))}
-          </div>
-        </section>
-      </main>
+              {x.syncStatus === 'SYNCED' && x.serverPayoutRs !== undefined && x.serverPayoutRs !== x.totalPayoutRs && (
+                <p className="mt-1 text-xs text-honey">
+                  Server booked {rs(x.serverPayoutRs)} (tablet showed {rs(x.totalPayoutRs)}).
+                </p>
+              )}
+              {x.syncStatus === 'FAILED' && (
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <p className="text-xs text-cherry">{x.errorMessage}</p>
+                  {x.supplierId && (
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-roast"
+                      onClick={async () => {
+                        await markIntakeForRetry(x.localId);
+                        await loadRecords();
+                        sync();
+                      }}
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+          {records.length === 0 && <li className="text-sm text-muted">No deliveries recorded on this tablet yet.</li>}
+        </ul>
+      </section>
     </div>
   );
 }

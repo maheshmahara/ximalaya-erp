@@ -12,7 +12,26 @@ class ProcurementEngine:
     def __init__(self, db: AsyncSession):
         self.db = db
 
+    async def _existing_intake(self, client_ref: str):
+        """Return the stored intake for this device record, if it was already synced."""
+        row = (await self.db.execute(text("""
+            SELECT l.id, l.master_lot_code, s.supplier_code, s.full_name AS farmer_name,
+                   l.net_weight_kg, l.assigned_grade, l.rate_per_kg_npr, l.total_payout_npr, l.status
+            FROM intake_lots l JOIN suppliers s ON s.id = l.supplier_id
+            WHERE l.client_ref = :ref
+        """), {"ref": client_ref})).mappings().first()
+        if not row:
+            return None
+        out = dict(row)
+        out["qr_tag_content"] = f"https://ximalayacoffee.com/lot/{row['master_lot_code']}"
+        return out
+
     async def register_cherry_intake(self, req: IntakeCreateRequest, operator_username: str) -> Dict[str, Any]:
+        # A tablet may retry the same record after a network drop: never book it twice.
+        existing = await self._existing_intake(req.idempotency_key)
+        if existing:
+            return existing
+
         supp_query = text("SELECT id, entity_id, supplier_code, full_name, phone_number FROM suppliers WHERE id = :supp_id")
         supp_row = (await self.db.execute(supp_query, {"supp_id": req.supplier_id})).mappings().first()
         if not supp_row:
@@ -49,11 +68,11 @@ class ProcurementEngine:
             INSERT INTO intake_lots (
                 master_lot_code, entity_id, supplier_id, plot_id, raw_variety,
                 harvest_timestamp, intake_timestamp, gross_weight_kg, tare_weight_kg,
-                brix_reading, floaters_pct, defect_pct, assigned_grade, rate_per_kg_npr, status
+                brix_reading, floaters_pct, defect_pct, assigned_grade, rate_per_kg_npr, status, client_ref
             ) VALUES (
                 :lot_code, :entity_id, :supp_id, :plot_id, :raw_variety,
                 :harvest_ts, :intake_ts, :gross_kg, :tare_kg,
-                :brix, :floaters, :defects, :grade, :rate, :status
+                :brix, :floaters, :defects, :grade, :rate, :status, :client_ref
             ) RETURNING id;
         """)
 
@@ -62,18 +81,19 @@ class ProcurementEngine:
             "plot_id": req.plot_id, "raw_variety": req.raw_variety, "harvest_ts": req.harvest_timestamp,
             "intake_ts": now_utc, "gross_kg": req.gross_weight_kg, "tare_kg": req.tare_weight_kg,
             "brix": req.brix_reading, "floaters": req.floaters_pct, "defects": req.defect_pct,
-            "grade": assigned_grade, "rate": final_rate, "status": status_tag
+            "grade": assigned_grade, "rate": final_rate, "status": status_tag,
+            "client_ref": req.idempotency_key,
         })
         lot_id = result.scalar()
         await self.db.commit()
 
         try:
             send_intake_receipt_sms.delay(
-                phone_number=supp_row["phone_number"],
-                farmer_name=supp_row["full_name"],
-                lot_code=master_lot_code,
-                net_kg=str(net_kg),
-                amount_npr=str(total_payout_npr)
+                farmer_phone=supp_row["phone_number"],
+                message=(
+                    f"Namaste {supp_row['full_name']}, lot {master_lot_code}: "
+                    f"{net_kg} kg {assigned_grade}, Rs {total_payout_npr}. Ximalaya Coffee"
+                ),
             )
         except Exception:
             pass

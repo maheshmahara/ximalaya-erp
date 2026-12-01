@@ -8,14 +8,22 @@ class SupplierResponse(BaseModel):
     id: UUID
     supplier_code: str
     full_name: str
+    phone_number: str
     supplier_type: str
     district: str
     altitude_masl: int
     payment_method_pref: str
     name_on_bag_consent: bool
 
+class PlotResponse(BaseModel):
+    id: UUID
+    plot_label: str
+    area_hectares: Decimal
+    altitude_masl: int
+    is_eudr_verified: bool
+
 class IntakeCreateRequest(BaseModel):
-    idempotency_key: str
+    idempotency_key: str = Field(..., min_length=8, max_length=64)
     supplier_id: UUID
     plot_id: Optional[UUID] = None
     fiscal_year: int = Field(default=2083)

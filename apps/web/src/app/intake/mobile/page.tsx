@@ -207,6 +207,176 @@ function SignatureField({ onChange }: { onChange: (png: string | null) => void }
   );
 }
 
+const DISTRICTS = ['Gulmi', 'Palpa', 'Arghakhanchi', 'Syangja', 'Kaski', 'Lalitpur', 'Sindhupalchok', 'Nuwakot'];
+const PAYMENTS = [
+  { value: 'CASH', label: 'Cash' },
+  { value: 'ESEWA', label: 'eSewa' },
+  { value: 'KHALTI', label: 'Khalti' },
+  { value: 'BANK', label: 'Bank' },
+];
+
+function NewFarmerForm({
+  online,
+  initialName,
+  initialPhone,
+  onCancel,
+  onCreated,
+}: {
+  online: boolean;
+  initialName: string;
+  initialPhone: string;
+  onCancel: () => void;
+  onCreated: (s: Supplier) => void;
+}) {
+  const [name, setName] = useState(initialName);
+  const [phone, setPhone] = useState(initialPhone);
+  const [district, setDistrict] = useState('Gulmi');
+  const [kind, setKind] = useState('FARMER');
+  const [pay, setPay] = useState('CASH');
+  const [altitude, setAltitude] = useState('');
+  const [plotLabel, setPlotLabel] = useState('');
+  const [plotArea, setPlotArea] = useState('');
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const phoneOk = /^9[678]\d{8}$/.test(phone);
+  const valid = name.trim().length >= 2 && phoneOk && district.trim().length >= 2;
+
+  async function submit() {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch('/api/procurement/suppliers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          full_name: name.trim(),
+          phone_number: phone,
+          district: district.trim(),
+          altitude_masl: parseInt(altitude, 10) || 0,
+          supplier_type: kind,
+          payment_method_pref: pay,
+          name_on_bag_consent: consent,
+          plot_label: plotLabel.trim() || null,
+          plot_area_hectares: plotArea ? Number(parseFloat(plotArea).toFixed(4)) : null,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(typeof d.detail === 'string' ? d.detail : 'Could not register. Check the details and try again.');
+        return;
+      }
+      onCreated(d as Supplier);
+    } catch {
+      setError('No connection to the server. Try again when online.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const field = 'mt-1 h-12 w-full rounded-xl border border-line bg-cream px-3 text-base text-ink focus:border-roast focus:outline-none';
+  const chip = (on: boolean) =>
+    `min-h-11 rounded-xl border px-3 text-sm ${on ? 'border-roast bg-roast-soft font-semibold text-roast' : 'border-line text-ink'}`;
+
+  return (
+    <div className="space-y-4 rounded-2xl border border-line bg-paper p-4">
+      <div className="flex items-center justify-between">
+        <div className="font-display text-xl text-ink">New farmer</div>
+        <button type="button" onClick={onCancel} className="text-sm font-medium text-muted hover:text-ink">
+          Cancel
+        </button>
+      </div>
+      {!online && (
+        <p className="rounded-xl bg-honey-soft px-3 py-2 text-sm text-honey">
+          Registering a farmer needs the internet. Connect, then try again.
+        </p>
+      )}
+
+      <label className="block text-sm text-muted">
+        Full name
+        <input value={name} onChange={(e) => setName(e.target.value)} className={field} autoComplete="off" />
+      </label>
+      <label className="block text-sm text-muted">
+        Mobile number
+        <input
+          value={phone}
+          onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+          inputMode="numeric"
+          placeholder="98XXXXXXXX"
+          className={field}
+        />
+        {phone.length > 0 && !phoneOk && (
+          <span className="mt-1 block text-xs text-cherry">10 digits starting with 96, 97 or 98.</span>
+        )}
+      </label>
+      <label className="block text-sm text-muted">
+        District
+        <input value={district} onChange={(e) => setDistrict(e.target.value)} list="districts" className={field} />
+        <datalist id="districts">
+          {DISTRICTS.map((d) => (
+            <option key={d} value={d} />
+          ))}
+        </datalist>
+      </label>
+
+      <div>
+        <div className="text-sm text-muted">Type</div>
+        <div className="mt-1 grid grid-cols-3 gap-2">
+          {[
+            ['FARMER', 'Farmer'],
+            ['SAHAKARI', 'Cooperative'],
+            ['COLLECTOR', 'Collector'],
+          ].map(([v, l]) => (
+            <button key={v} type="button" onClick={() => setKind(v)} className={chip(kind === v)}>
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div>
+        <div className="text-sm text-muted">Paid by</div>
+        <div className="mt-1 grid grid-cols-4 gap-2">
+          {PAYMENTS.map((p) => (
+            <button key={p.value} type="button" onClick={() => setPay(p.value)} className={chip(pay === p.value)}>
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <details className="rounded-xl border border-line px-3 py-2">
+        <summary className="cursor-pointer py-1 text-sm font-medium text-ink">First plot and altitude (optional)</summary>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <label className="col-span-2 block text-sm text-muted">
+            Plot name
+            <input value={plotLabel} onChange={(e) => setPlotLabel(e.target.value)} placeholder="e.g. Home garden" className={field} />
+          </label>
+          <label className="block text-sm text-muted">
+            Area (hectares)
+            <input value={plotArea} onChange={(e) => setPlotArea(e.target.value)} inputMode="decimal" className={field} />
+          </label>
+          <label className="block text-sm text-muted">
+            Altitude (m)
+            <input value={altitude} onChange={(e) => setAltitude(e.target.value.replace(/\D/g, ''))} inputMode="numeric" className={field} />
+          </label>
+        </div>
+      </details>
+
+      <label className="flex items-center gap-3 text-sm text-ink">
+        <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="h-5 w-5 accent-[#6b3e26]" />
+        Farmer agrees to have their name printed on the coffee bag
+      </label>
+
+      {error && <p className="rounded-xl bg-cherry-soft px-3 py-2 text-sm text-cherry">{error}</p>}
+
+      <BigButton className="w-full" disabled={!valid || busy || !online} onClick={submit}>
+        {busy ? 'Registering…' : 'Register and select'}
+      </BigButton>
+    </div>
+  );
+}
+
 // ---------- page ----------
 
 export default function FieldIntakePage() {
@@ -225,6 +395,7 @@ export default function FieldIntakePage() {
   // wizard
   const [step, setStep] = useState(0);
   const [query, setQuery] = useState('');
+  const [registering, setRegistering] = useState(false);
   const [farmer, setFarmer] = useState<Supplier | null>(null);
   const [plotId, setPlotId] = useState<string | null>(null);
   const [variety, setVariety] = useState('RED_CHERRY');
@@ -379,6 +550,7 @@ export default function FieldIntakePage() {
     setStep(0);
     setFarmer(null);
     setQuery('');
+    setRegistering(false);
     setPlots([]);
     setPlotId(null);
     setGross(0);
@@ -513,43 +685,92 @@ export default function FieldIntakePage() {
         {/* Step 1: farmer */}
         {!saved && step === 0 && (
           <div className="space-y-4">
-            <div className="rounded-2xl border border-line bg-paper p-4">
-              <label htmlFor="farmer-search" className="text-sm text-muted">
-                Find the farmer by name, phone or code
-              </label>
-              <input
-                id="farmer-search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="e.g. Sita or 9847…"
-                className="mt-2 h-14 w-full rounded-xl border border-line bg-cream px-4 text-lg text-ink focus:border-roast focus:outline-none"
+            {farmer ? (
+              /* Chosen farmer: everyone else is hidden */
+              <div className="rounded-2xl border border-roast/40 bg-roast-soft p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-xs uppercase tracking-[0.12em] text-roast">Farmer</div>
+                    <div className="mt-1 text-lg font-semibold text-ink">{farmer.full_name}</div>
+                    <div className="text-sm text-muted">
+                      {farmer.phone_number} · {farmer.district} · {farmer.supplier_code}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFarmer(null);
+                      setPlots([]);
+                      setPlotId(null);
+                      setQuery('');
+                    }}
+                    className="min-h-11 rounded-xl border border-line bg-paper px-4 text-sm font-medium text-ink"
+                  >
+                    Change
+                  </button>
+                </div>
+              </div>
+            ) : registering ? (
+              <NewFarmerForm
+                online={online}
+                initialName={/^\d/.test(query) ? '' : query}
+                initialPhone={/^\d/.test(query) ? query : ''}
+                onCancel={() => setRegistering(false)}
+                onCreated={(s) => {
+                  const list = [...suppliers, s].sort((a, b) => a.full_name.localeCompare(b.full_name));
+                  setSuppliers(list);
+                  writeCache('xcc_suppliers', list);
+                  setRegistering(false);
+                  setFarmer(s);
+                }}
               />
-              {listNote && <p className="mt-2 text-sm text-honey">{listNote}</p>}
-              <ul className="mt-3 divide-y divide-line">
-                {matches.map((s) => (
-                  <li key={s.id}>
-                    <button
-                      type="button"
-                      onClick={() => setFarmer(s)}
-                      className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left ${
-                        farmer?.id === s.id ? 'bg-roast-soft' : 'hover:bg-cream'
-                      }`}
-                    >
-                      <span>
-                        <span className="block font-semibold text-ink">{s.full_name}</span>
-                        <span className="block text-sm text-muted">
-                          {s.phone_number} · {s.district} · {s.supplier_code}
-                        </span>
-                      </span>
-                      {farmer?.id === s.id && <span className="text-sm font-semibold text-roast">Selected</span>}
-                    </button>
-                  </li>
-                ))}
-                {suppliers.length > 0 && matches.length === 0 && (
-                  <li className="px-3 py-3 text-sm text-muted">No farmer matches “{query}”.</li>
+            ) : (
+              <div className="rounded-2xl border border-line bg-paper p-4">
+                <label htmlFor="farmer-search" className="text-sm text-muted">
+                  Find the farmer by name, phone or code
+                </label>
+                <input
+                  id="farmer-search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="e.g. Sita or 9847…"
+                  autoComplete="off"
+                  className="mt-2 h-14 w-full rounded-xl border border-line bg-cream px-4 text-lg text-ink focus:border-roast focus:outline-none"
+                />
+                {listNote && <p className="mt-2 text-sm text-honey">{listNote}</p>}
+                {query.trim() !== '' && (
+                  <ul className="mt-3 divide-y divide-line">
+                    {matches.map((s) => (
+                      <li key={s.id}>
+                        <button
+                          type="button"
+                          onClick={() => setFarmer(s)}
+                          className="block w-full rounded-xl px-3 py-3 text-left hover:bg-cream"
+                        >
+                          <span className="block font-semibold text-ink">{s.full_name}</span>
+                          <span className="block text-sm text-muted">
+                            {s.phone_number} · {s.district} · {s.supplier_code}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                    {matches.length === 0 && (
+                      <li className="px-3 py-3 text-sm text-muted">No registered farmer matches “{query}”.</li>
+                    )}
+                  </ul>
                 )}
-              </ul>
-            </div>
+                {query.trim() === '' && suppliers.length > 0 && (
+                  <p className="mt-3 text-sm text-muted">{suppliers.length} farmers registered. Start typing to find one.</p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setRegistering(true)}
+                  className="mt-3 min-h-12 w-full rounded-xl border border-dashed border-line-strong text-sm font-semibold text-roast hover:bg-roast-soft/50"
+                >
+                  + Register a new farmer
+                </button>
+              </div>
+            )}
 
             {farmer && (
               <div className="rounded-2xl border border-line bg-paper p-4">
@@ -753,8 +974,8 @@ export default function FieldIntakePage() {
           </div>
         )}
 
-        {/* Navigation */}
-        {!saved && (
+        {/* Navigation (hidden while the new-farmer form is open) */}
+        {!saved && !(step === 0 && registering && !farmer) && (
           <div className="flex gap-2 pt-2">
             {step > 0 && (
               <BigButton tone="quiet" onClick={() => setStep(step - 1)} className="flex-1">

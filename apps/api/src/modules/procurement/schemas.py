@@ -15,6 +15,17 @@ class SupplierResponse(BaseModel):
     payment_method_pref: str
     name_on_bag_consent: bool
 
+class SupplierCreateRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=128)
+    phone_number: str = Field(..., pattern=r"^9[678]\d{8}$")
+    district: str = Field(..., min_length=2, max_length=64)
+    altitude_masl: int = Field(default=0, ge=0, le=4000)
+    supplier_type: str = Field(default="FARMER", pattern="^(FARMER|SAHAKARI|COLLECTOR)$")
+    payment_method_pref: str = Field(default="CASH", pattern="^(BANK|ESEWA|KHALTI|CASH)$")
+    name_on_bag_consent: bool = False
+    plot_label: Optional[str] = Field(default=None, max_length=64)
+    plot_area_hectares: Optional[Decimal] = Field(default=None, ge=0, max_digits=8, decimal_places=4)
+
 class PlotResponse(BaseModel):
     id: UUID
     plot_label: str

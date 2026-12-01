@@ -1,11 +1,11 @@
 from uuid import UUID
 from typing import List
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from apps.api.src.core.database import get_db_session
 from apps.api.src.modules.procurement.schemas import (
-    IntakeCreateRequest, IntakeRecordResponse, SupplierResponse, PlotResponse,
+    IntakeCreateRequest, IntakeRecordResponse, SupplierResponse, PlotResponse, SupplierCreateRequest,
 )
 from apps.api.src.modules.procurement.service import ProcurementEngine
 
@@ -43,3 +43,54 @@ async def list_supplier_plots(supplier_id: UUID, db: AsyncSession = Depends(get_
         {"sid": supplier_id},
     )
     return result.mappings().all()
+
+
+@router.post("/suppliers", response_model=SupplierResponse, status_code=status.HTTP_201_CREATED)
+async def register_supplier(req: SupplierCreateRequest, db: AsyncSession = Depends(get_db_session)):
+    """Register a new farmer (and optionally their first plot) from the field."""
+    dup = (await db.execute(
+        text("SELECT full_name, supplier_code FROM suppliers WHERE phone_number = :p"), {"p": req.phone_number}
+    )).mappings().first()
+    if dup:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{dup['full_name']} ({dup['supplier_code']}) is already registered with this phone number.",
+        )
+
+    entity_id = (await db.execute(
+        text("SELECT id FROM operating_entities WHERE code = 'XCC_PROCUREMENT'")
+    )).scalar()
+    if not entity_id:
+        raise HTTPException(status_code=500, detail="Procurement company (XCC_PROCUREMENT) is not set up in the database.")
+
+    prefix = "F-" + "".join(ch for ch in req.district.upper() if ch.isalpha())[:3] + "-"
+    last = (await db.execute(
+        text("SELECT supplier_code FROM suppliers WHERE supplier_code LIKE :pat ORDER BY supplier_code DESC LIMIT 1"),
+        {"pat": prefix + "%"},
+    )).scalar()
+    try:
+        seq = int(last.rsplit("-", 1)[1]) + 1 if last else 1
+    except ValueError:
+        seq = 1
+    code = f"{prefix}{seq:04d}"
+
+    row = (await db.execute(text("""
+        INSERT INTO suppliers (entity_id, supplier_code, supplier_type, full_name, phone_number, district,
+                               altitude_masl, payment_method_pref, name_on_bag_consent)
+        VALUES (:entity, :code, :type, :name, :phone, :district, :alt, :pay, :consent)
+        RETURNING id, supplier_code, full_name, phone_number, supplier_type, district, altitude_masl,
+                  payment_method_pref, name_on_bag_consent
+    """), {
+        "entity": entity_id, "code": code, "type": req.supplier_type, "name": req.full_name.strip(),
+        "phone": req.phone_number, "district": req.district.strip().title(), "alt": req.altitude_masl,
+        "pay": req.payment_method_pref, "consent": req.name_on_bag_consent,
+    })).mappings().first()
+
+    if req.plot_label:
+        await db.execute(text("""
+            INSERT INTO farm_plots (supplier_id, plot_label, area_hectares, altitude_masl)
+            VALUES (:sid, :label, :area, :alt)
+        """), {"sid": row["id"], "label": req.plot_label.strip(), "area": req.plot_area_hectares or 0, "alt": req.altitude_masl})
+
+    await db.commit()
+    return dict(row)

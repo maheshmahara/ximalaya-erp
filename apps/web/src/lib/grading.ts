@@ -2,7 +2,10 @@
 // The tablet shows this as a preview; the server's result is what gets booked.
 // Keep the two in step when the rules change.
 
-export type Grade = 'GRADE_A' | 'GRADE_B' | 'GRADE_C';
+export type Grade = 'GRADE_A' | 'GRADE_B' | 'GRADE_C' | 'UNGRADED';
+
+/** Only fresh red cherry goes through the Brix / floaters / hours check at the collection point. */
+export const needsCherryQC = (variety: string) => variety === 'RED_CHERRY';
 
 export interface GradeInput {
   hoursSincePicking: number;
@@ -40,8 +43,14 @@ export function gradeCherry(i: GradeInput): GradeResult {
   return { grade: 'GRADE_C', ratePerKg: round2(i.baseRate * 0.75), overdue, reason: '75% of base rate' };
 }
 
+/** Dry cherry, parchment and green bean: paid at the day's rate for that product, graded later at the store. */
+export function priceUngraded(baseRate: number): GradeResult {
+  return { grade: 'UNGRADED', ratePerKg: round2(baseRate), overdue: false, reason: 'Day rate for this product' };
+}
+
 export const GRADE_LABEL: Record<Grade, string> = {
   GRADE_A: 'Grade A',
   GRADE_B: 'Grade B',
   GRADE_C: 'Grade C',
+  UNGRADED: 'Not graded',
 };

@@ -10,7 +10,7 @@ export interface IntakeRecord {
   plotId?: string | null;
   rawVariety?: string;
   defectPct?: number;
-  grade?: 'GRADE_A' | 'GRADE_B' | 'GRADE_C';
+  grade?: 'GRADE_A' | 'GRADE_B' | 'GRADE_C' | 'UNGRADED';
   ratePerKg?: number;
   signaturePng?: string | null;
   // Filled in by the server after a successful upload

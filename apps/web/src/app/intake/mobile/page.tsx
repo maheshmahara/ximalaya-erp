@@ -12,7 +12,7 @@ import {
 } from '@/lib/offlineStore';
 import { useSerialScale } from '@/lib/useSerialScale';
 import PlotLocationPicker, { PlotLocation } from '@/components/intake/PlotLocationPicker';
-import { gradeCherry, GRADE_LABEL, PULP_DEADLINE_HOURS, Grade } from '@/lib/grading';
+import { gradeCherry, priceUngraded, needsCherryQC, GRADE_LABEL, PULP_DEADLINE_HOURS, Grade } from '@/lib/grading';
 
 // ---------- types & small helpers ----------
 
@@ -65,7 +65,11 @@ const GRADE_STYLE: Record<Grade, string> = {
   GRADE_A: 'bg-leaf-soft text-leaf border-leaf/30',
   GRADE_B: 'bg-honey-soft text-honey border-honey/30',
   GRADE_C: 'bg-cherry-soft text-cherry border-cherry/30',
+  UNGRADED: 'bg-cream text-ink border-line',
 };
+
+// Base rate is kept per product: red cherry, dry cherry, parchment and green bean are priced very differently.
+const rateKey = (variety: string) => (variety === 'RED_CHERRY' ? 'xcc_base_rate' : `xcc_base_rate_${variety}`);
 
 // ---------- small UI pieces ----------
 
@@ -429,9 +433,16 @@ export default function FieldIntakePage() {
   const [saved, setSaved] = useState<IntakeRecord | null>(null);
 
   const net = Math.max(0, r(gross - tare, 3));
+  const isRed = needsCherryQC(variety);
+  // Panels shown for this delivery: the Quality panel (2) only for fresh red cherry.
+  const flow = isRed ? [0, 1, 2, 3] : [0, 1, 3];
+  const pos = Math.max(0, flow.indexOf(step));
   const g = useMemo(
-    () => gradeCherry({ hoursSincePicking: hours, brix, floatersPct: floaters, defectPct: defects, baseRate }),
-    [hours, brix, floaters, defects, baseRate]
+    () =>
+      isRed
+        ? gradeCherry({ hoursSincePicking: hours, brix, floatersPct: floaters, defectPct: defects, baseRate })
+        : priceUngraded(baseRate),
+    [isRed, hours, brix, floaters, defects, baseRate]
   );
   const payout = r(net * g.ratePerKg, 2);
   const waiting = records.filter((x) => x.syncStatus === 'PENDING').length;
@@ -516,7 +527,6 @@ export default function FieldIntakePage() {
 
   useEffect(() => {
     setOnline(navigator.onLine);
-    setBaseRate(readCache<number>('xcc_base_rate', 100));
     const up = () => {
       setOnline(true);
       sync();
@@ -565,6 +575,10 @@ export default function FieldIntakePage() {
 
   const canNext = [!!farmer, net > 0, true, !!signature][step];
 
+  useEffect(() => {
+    setBaseRate(readCache<number>(rateKey(variety), 100));
+  }, [variety]);
+
   function resetForNext() {
     setStep(0);
     setFarmer(null);
@@ -591,14 +605,14 @@ export default function FieldIntakePage() {
       plotId: plotId,
       plotRef: plot?.plot_label || 'No plot',
       rawVariety: variety,
-      harvestTimestamp: new Date(now.getTime() - hours * 3600_000).toISOString(),
+      harvestTimestamp: new Date(now.getTime() - (isRed ? hours : 0) * 3600_000).toISOString(),
       intakeTimestamp: now.toISOString(),
       grossWeightKg: gross,
       tareWeightKg: tare,
       netWeightKg: net,
-      brix,
-      floatersPct: floaters,
-      defectPct: defects,
+      brix: isRed ? brix : 0,
+      floatersPct: isRed ? floaters : 0,
+      defectPct: isRed ? defects : 0,
       baseRatePerKg: baseRate,
       premiumPerKg: g.grade === 'GRADE_A' ? 8 : 0,
       grade: g.grade,
@@ -656,23 +670,23 @@ export default function FieldIntakePage() {
         </button>
       </div>
 
-      <h1 className="mt-6 font-display text-3xl text-ink">Cherry intake</h1>
+      <h1 className="mt-6 font-display text-3xl text-ink">{isRed ? 'Cherry intake' : `${VARIETIES.find((v) => v.value === variety)?.label} intake`}</h1>
 
       {/* Progress */}
       {!saved && (
-        <ol className="mt-4 grid grid-cols-4 gap-2" aria-label="Steps">
-          {STEPS.map((label, i) => (
-            <li key={label}>
+        <ol className={`mt-4 grid gap-2 ${flow.length === 4 ? 'grid-cols-4' : 'grid-cols-3'}`} aria-label="Steps">
+          {flow.map((panel, i) => (
+            <li key={STEPS[panel]}>
               <button
                 type="button"
-                disabled={i > step}
-                onClick={() => setStep(i)}
+                disabled={i > pos}
+                onClick={() => setStep(panel)}
                 className="w-full text-left"
-                aria-current={i === step ? 'step' : undefined}
+                aria-current={i === pos ? 'step' : undefined}
               >
-                <div className={`h-1.5 rounded-full ${i <= step ? 'bg-roast' : 'bg-line'}`} />
-                <div className={`mt-1.5 text-xs ${i === step ? 'font-semibold text-ink' : 'text-muted'}`}>
-                  {i + 1}. {label}
+                <div className={`h-1.5 rounded-full ${i <= pos ? 'bg-roast' : 'bg-line'}`} />
+                <div className={`mt-1.5 text-xs ${i === pos ? 'font-semibold text-ink' : 'text-muted'}`}>
+                  {i + 1}. {STEPS[panel]}
                 </div>
               </button>
             </li>
@@ -889,7 +903,7 @@ export default function FieldIntakePage() {
         )}
 
         {/* Step 3: quality */}
-        {!saved && step === 2 && (
+        {!saved && step === 2 && isRed && (
           <div className="space-y-4">
             <div className="rounded-2xl border border-line bg-paper p-4">
               <div className="text-sm text-muted">Hours since picking</div>
@@ -960,11 +974,11 @@ export default function FieldIntakePage() {
                 <div className="flex justify-between">
                   <dt className="text-muted">Quality</dt>
                   <dd className="text-ink">
-                    {GRADE_LABEL[g.grade]} · Brix {brix} · {hours}h
+                    {isRed ? `${GRADE_LABEL[g.grade]} · Brix ${brix} · ${hours}h` : 'Graded later at the store'}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between">
-                  <dt className="text-muted">Base rate today</dt>
+                  <dt className="text-muted">{isRed ? 'Base rate today' : `${VARIETIES.find((v) => v.value === variety)?.label} rate today`}</dt>
                   <dd className="flex items-center gap-1">
                     <span className="text-muted">रु</span>
                     <input
@@ -973,7 +987,7 @@ export default function FieldIntakePage() {
                       onChange={(e) => {
                         const v = parseFloat(e.target.value) || 0;
                         setBaseRate(v);
-                        writeCache('xcc_base_rate', v);
+                        writeCache(rateKey(variety), v);
                       }}
                       className="tabular h-9 w-20 rounded-lg border border-line bg-cream text-right text-ink focus:border-roast focus:outline-none"
                     />
@@ -997,13 +1011,13 @@ export default function FieldIntakePage() {
         {!saved && !(step === 0 && registering && !farmer) && (
           <div className="flex gap-2 pt-2">
             {step > 0 && (
-              <BigButton tone="quiet" onClick={() => setStep(step - 1)} className="flex-1">
+              <BigButton tone="quiet" onClick={() => setStep(flow[pos - 1])} className="flex-1">
                 Back
               </BigButton>
             )}
             {step < 3 ? (
-              <BigButton disabled={!canNext} onClick={() => setStep(step + 1)} className="flex-[2]">
-                Next: {STEPS[step + 1]}
+              <BigButton disabled={!canNext} onClick={() => setStep(flow[pos + 1])} className="flex-[2]">
+                Next: {STEPS[flow[pos + 1]]}
               </BigButton>
             ) : (
               <BigButton disabled={!canNext} onClick={save} className="flex-[2]">

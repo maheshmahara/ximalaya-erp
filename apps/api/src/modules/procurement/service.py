@@ -41,7 +41,14 @@ class ProcurementEngine:
         elapsed_hours = (now_utc - req.harvest_timestamp).total_seconds() / 3600.0
         is_transit_overdue = elapsed_hours > 8.0
 
-        if not is_transit_overdue and req.brix_reading >= Decimal("18.0") and req.floaters_pct <= Decimal("5.0") and req.defect_pct <= Decimal("3.0"):
+        if req.raw_variety != "RED_CHERRY":
+            # Dry cherry, parchment, green bean: no cherry QC at the collection point.
+            # Paid at the day rate for that product; graded later at the store / dry mill.
+            is_transit_overdue = False
+            assigned_grade = "UNGRADED"
+            final_rate = req.base_rate_npr.quantize(Decimal("0.01"))
+            status_tag = "AWAITING_STORE_QC"
+        elif not is_transit_overdue and req.brix_reading >= Decimal("18.0") and req.floaters_pct <= Decimal("5.0") and req.defect_pct <= Decimal("3.0"):
             assigned_grade = "GRADE_A"
             final_rate = req.base_rate_npr + Decimal("8.00")
             status_tag = "WET_MILL_SPECIALTY_ELIGIBLE"

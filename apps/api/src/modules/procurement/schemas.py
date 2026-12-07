@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 from uuid import UUID
 from pydantic import BaseModel, Field
 
@@ -28,6 +28,8 @@ class SupplierCreateRequest(BaseModel):
     plot_lat: Optional[float] = Field(default=None, ge=26.0, le=31.0)   # Nepal bounding box
     plot_lng: Optional[float] = Field(default=None, ge=80.0, le=88.5)
     plot_gps_accuracy_m: Optional[int] = Field(default=None, ge=0)
+    # Boundary corners as [lat, lng] pairs, not closed (server closes the ring)
+    plot_boundary: Optional[List[List[float]]] = Field(default=None, min_length=3, max_length=500)
 
 class PlotResponse(BaseModel):
     id: UUID

@@ -1,3 +1,4 @@
+import json
 from uuid import UUID
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -88,15 +89,42 @@ async def register_supplier(req: SupplierCreateRequest, db: AsyncSession = Depen
     })).mappings().first()
 
     has_point = req.plot_lat is not None and req.plot_lng is not None
-    if req.plot_label or has_point:
+    boundary_gj = None
+    if req.plot_boundary:
+        ring = []
+        for pair in req.plot_boundary:
+            if len(pair) != 2 or not (26.0 <= pair[0] <= 31.0 and 80.0 <= pair[1] <= 88.5):
+                raise HTTPException(status_code=422, detail="Boundary corners must be [lat, lng] points inside Nepal.")
+            ring.append([pair[1], pair[0]])  # GeoJSON order is [lng, lat]
+        ring.append(ring[0])  # close the ring
+        boundary_gj = json.dumps({"type": "Polygon", "coordinates": [ring]})
+        ok = (await db.execute(
+            text("SELECT ST_IsValid(ST_SetSRID(ST_GeomFromGeoJSON(:gj), 4326))"), {"gj": boundary_gj}
+        )).scalar()
+        if not ok:
+            raise HTTPException(
+                status_code=422,
+                detail="The plot boundary crosses over itself. Clear it and tap the corners in order around the edge.",
+            )
+
+    if req.plot_label or has_point or boundary_gj:
         await db.execute(text("""
-            INSERT INTO farm_plots (supplier_id, plot_label, area_hectares, altitude_masl, location_point)
-            VALUES (:sid, :label, :area, :alt,
-                    CASE WHEN CAST(:lat AS double precision) IS NULL THEN NULL
-                         ELSE ST_SetSRID(ST_MakePoint(CAST(:lng AS double precision), CAST(:lat AS double precision)), 4326) END)
+            WITH g AS (
+                SELECT CASE WHEN CAST(:gj AS text) IS NULL THEN NULL
+                            ELSE ST_SetSRID(ST_GeomFromGeoJSON(CAST(:gj AS text)), 4326) END AS poly
+            )
+            INSERT INTO farm_plots (supplier_id, plot_label, area_hectares, altitude_masl, location_point, boundary_polygon)
+            SELECT :sid, :label,
+                   COALESCE(CAST(:area AS numeric), ROUND((ST_Area(CAST(poly AS geography)) / 10000)::numeric, 4), 0),
+                   :alt,
+                   CASE WHEN CAST(:lat AS double precision) IS NOT NULL
+                        THEN ST_SetSRID(ST_MakePoint(CAST(:lng AS double precision), CAST(:lat AS double precision)), 4326)
+                        ELSE ST_PointOnSurface(poly) END,
+                   poly
+            FROM g
         """), {
             "sid": row["id"], "label": (req.plot_label or "Main plot").strip(),
-            "area": req.plot_area_hectares or 0, "alt": req.altitude_masl,
+            "area": req.plot_area_hectares, "alt": req.altitude_masl, "gj": boundary_gj,
             "lat": req.plot_lat if has_point else None, "lng": req.plot_lng if has_point else None,
         })
 

@@ -11,7 +11,7 @@ import {
   IntakeRecord,
 } from '@/lib/offlineStore';
 import { useSerialScale } from '@/lib/useSerialScale';
-import PlotLocationPicker, { PlotLocation } from '@/components/intake/PlotLocationPicker';
+import PlotLocationPicker, { PlotLocation, Boundary, boundaryHectares } from '@/components/intake/PlotLocationPicker';
 import { gradeCherry, priceUngraded, needsCherryQC, GRADE_LABEL, PULP_DEADLINE_HOURS, Grade } from '@/lib/grading';
 
 // ---------- types & small helpers ----------
@@ -243,6 +243,8 @@ function NewFarmerForm({
   const [plotLabel, setPlotLabel] = useState('');
   const [plotArea, setPlotArea] = useState('');
   const [plotLoc, setPlotLoc] = useState<PlotLocation | null>(null);
+  const [boundary, setBoundary] = useState<Boundary>([]);
+  const [areaFromMap, setAreaFromMap] = useState(false);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -265,7 +267,8 @@ function NewFarmerForm({
           supplier_type: kind,
           payment_method_pref: pay,
           name_on_bag_consent: consent,
-          plot_label: plotLabel.trim() || (plotLoc ? 'Main plot' : null),
+          plot_label: plotLabel.trim() || (plotLoc || boundary.length >= 3 ? 'Main plot' : null),
+          plot_boundary: boundary.length >= 3 ? boundary : null,
           plot_lat: plotLoc?.lat ?? null,
           plot_lng: plotLoc?.lng ?? null,
           plot_gps_accuracy_m: plotLoc?.accuracyM ?? null,
@@ -370,7 +373,16 @@ function NewFarmerForm({
           </label>
           <label className="block text-sm text-muted">
             Area (hectares)
-            <input value={plotArea} onChange={(e) => setPlotArea(e.target.value)} inputMode="decimal" className={field} />
+            <input
+              value={plotArea}
+              onChange={(e) => {
+                setPlotArea(e.target.value);
+                setAreaFromMap(false);
+              }}
+              inputMode="decimal"
+              className={field}
+            />
+            {areaFromMap && <span className="mt-1 block text-xs text-leaf">From the boundary drawn on the map</span>}
           </label>
           <label className="block text-sm text-muted">
             Altitude (m)
@@ -381,6 +393,15 @@ function NewFarmerForm({
             onChange={(v) => {
               setPlotLoc(v);
               if (v?.altitudeM != null && !altitude) setAltitude(String(Math.max(0, v.altitudeM)));
+            }}
+            boundary={boundary}
+            onBoundaryChange={(b) => {
+              setBoundary(b);
+              // Keep the area box in step with the drawing, unless the user typed their own figure
+              if (!plotArea || areaFromMap) {
+                setPlotArea(b.length >= 3 ? boundaryHectares(b).toFixed(4) : '');
+                setAreaFromMap(b.length >= 3);
+              }
             }}
           />
         </div>

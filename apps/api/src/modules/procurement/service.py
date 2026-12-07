@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Dict, Any
@@ -7,6 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from apps.api.src.modules.procurement.schemas import IntakeCreateRequest, QCInspectionSubmission
 from apps.workers.tasks import send_intake_receipt_sms
+
+# Moisture (M1 meter) and defect limits for the dry products.
+# Mirror of DRY_RULES in apps/web/src/lib/grading.ts: change both together.
+DRY_RULES = {
+    "DRY_CHERRY":  {"moist_a": (Decimal("9.0"), Decimal("12.5")), "moist_b": (Decimal("8.0"), Decimal("14.0")), "defect_a": Decimal("5"), "defect_b": Decimal("10")},
+    "PARCHMENT":   {"moist_a": (Decimal("9.5"), Decimal("12.5")), "moist_b": (Decimal("9.0"), Decimal("13.5")), "defect_a": Decimal("3"), "defect_b": Decimal("6")},
+    "GREEN_BEANS": {"moist_a": (Decimal("9.5"), Decimal("12.5")), "moist_b": (Decimal("9.0"), Decimal("13.0")), "defect_a": Decimal("3"), "defect_b": Decimal("8")},
+}
+MIN_MOISTURE_READINGS = 3
+
 
 class ProcurementEngine:
     def __init__(self, db: AsyncSession):
@@ -41,13 +52,39 @@ class ProcurementEngine:
         elapsed_hours = (now_utc - req.harvest_timestamp).total_seconds() / 3600.0
         is_transit_overdue = elapsed_hours > 8.0
 
+        moisture_pct = None
+        readings = [Decimal(str(m)) for m in (req.moisture_readings or [])]
         if req.raw_variety != "RED_CHERRY":
-            # Dry cherry, parchment, green bean: no cherry QC at the collection point.
-            # Paid at the day rate for that product; graded later at the store / dry mill.
+            # Dry cherry, parchment, green bean: graded on moisture (M1 meter average) and defects.
             is_transit_overdue = False
-            assigned_grade = "UNGRADED"
-            final_rate = req.base_rate_npr.quantize(Decimal("0.01"))
-            status_tag = "AWAITING_STORE_QC"
+            rule = DRY_RULES.get(req.raw_variety)
+            if rule is None:
+                assigned_grade = "UNGRADED"
+                final_rate = req.base_rate_npr.quantize(Decimal("0.01"))
+                status_tag = "AWAITING_STORE_QC"
+            else:
+                if len(readings) < MIN_MOISTURE_READINGS:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"{req.raw_variety} needs at least {MIN_MOISTURE_READINGS} moisture readings.",
+                    )
+                if any(m < 5 or m > 75 for m in readings):
+                    raise HTTPException(status_code=422, detail="Moisture readings must be between 5% and 75%.")
+                moisture_pct = (sum(readings) / len(readings)).quantize(Decimal("0.1"))
+                in_a = rule["moist_a"][0] <= moisture_pct <= rule["moist_a"][1]
+                in_b = rule["moist_b"][0] <= moisture_pct <= rule["moist_b"][1]
+                if in_a and req.defect_pct <= rule["defect_a"]:
+                    assigned_grade = "GRADE_A"
+                    final_rate = req.base_rate_npr.quantize(Decimal("0.01"))
+                    status_tag = "DRY_SPECIALTY_ELIGIBLE"
+                elif in_b and req.defect_pct <= rule["defect_b"]:
+                    assigned_grade = "GRADE_B"
+                    final_rate = (req.base_rate_npr * Decimal("0.90")).quantize(Decimal("0.01"))
+                    status_tag = "STANDARD_COMMERCIAL"
+                else:
+                    assigned_grade = "GRADE_C"
+                    final_rate = (req.base_rate_npr * Decimal("0.75")).quantize(Decimal("0.01"))
+                    status_tag = "NEEDS_REDRYING" if moisture_pct > rule["moist_b"][1] else "REJECT_BULK_ONLY"
         elif not is_transit_overdue and req.brix_reading >= Decimal("18.0") and req.floaters_pct <= Decimal("5.0") and req.defect_pct <= Decimal("3.0"):
             assigned_grade = "GRADE_A"
             final_rate = req.base_rate_npr + Decimal("8.00")
@@ -75,11 +112,13 @@ class ProcurementEngine:
             INSERT INTO intake_lots (
                 master_lot_code, entity_id, supplier_id, plot_id, raw_variety,
                 harvest_timestamp, intake_timestamp, gross_weight_kg, tare_weight_kg,
-                brix_reading, floaters_pct, defect_pct, assigned_grade, rate_per_kg_npr, status, client_ref
+                brix_reading, floaters_pct, defect_pct, assigned_grade, rate_per_kg_npr, status, client_ref,
+                moisture_pct, moisture_readings
             ) VALUES (
                 :lot_code, :entity_id, :supp_id, :plot_id, :raw_variety,
                 :harvest_ts, :intake_ts, :gross_kg, :tare_kg,
-                :brix, :floaters, :defects, :grade, :rate, :status, :client_ref
+                :brix, :floaters, :defects, :grade, :rate, :status, :client_ref,
+                :moisture_pct, CAST(:moisture_readings AS jsonb)
             ) RETURNING id;
         """)
 
@@ -90,6 +129,8 @@ class ProcurementEngine:
             "brix": req.brix_reading, "floaters": req.floaters_pct, "defects": req.defect_pct,
             "grade": assigned_grade, "rate": final_rate, "status": status_tag,
             "client_ref": req.idempotency_key,
+            "moisture_pct": moisture_pct,
+            "moisture_readings": json.dumps([float(m) for m in readings]) if readings else None,
         })
         lot_id = result.scalar()
         await self.db.commit()

@@ -10,6 +10,8 @@ export interface IntakeRecord {
   plotId?: string | null;
   rawVariety?: string;
   defectPct?: number;
+  moistureReadings?: number[]; // M1 meter readings (dry cherry, parchment, green bean)
+  moisturePct?: number; // their average
   grade?: 'GRADE_A' | 'GRADE_B' | 'GRADE_C' | 'UNGRADED';
   ratePerKg?: number;
   signaturePng?: string | null;

@@ -4,8 +4,50 @@
 
 export type Grade = 'GRADE_A' | 'GRADE_B' | 'GRADE_C' | 'UNGRADED';
 
-/** Only fresh red cherry goes through the Brix / floaters / hours check at the collection point. */
+/** Fresh red cherry is checked by Brix / floaters / hours; the dry products by moisture and defects. */
 export const needsCherryQC = (variety: string) => variety === 'RED_CHERRY';
+
+// Moisture (M1 meter) and defect limits for the dry products.
+// Mirror of DRY_RULES in apps/api/src/modules/procurement/service.py: change both together.
+export interface DryRule {
+  moistA: [number, number]; // % moisture range for Grade A
+  moistB: [number, number]; // % moisture range for Grade B
+  defectA: number; // max defects/foreign matter % for Grade A
+  defectB: number; // max for Grade B
+}
+export const DRY_RULES: Record<string, DryRule> = {
+  DRY_CHERRY: { moistA: [9, 12.5], moistB: [8, 14], defectA: 5, defectB: 10 },
+  PARCHMENT: { moistA: [9.5, 12.5], moistB: [9, 13.5], defectA: 3, defectB: 6 },
+  GREEN_BEANS: { moistA: [9.5, 12.5], moistB: [9, 13], defectA: 3, defectB: 8 },
+};
+export const MIN_MOISTURE_READINGS = 3;
+
+export interface DryGradeInput {
+  variety: string;
+  moisturePct: number; // average of the meter readings
+  defectPct: number;
+  baseRate: number;
+}
+
+const inRange = (v: number, [lo, hi]: [number, number]) => v >= lo && v <= hi;
+
+export function gradeDry(i: DryGradeInput): GradeResult {
+  const rule = DRY_RULES[i.variety];
+  if (!rule) return priceUngraded(i.baseRate);
+  if (inRange(i.moisturePct, rule.moistA) && i.defectPct <= rule.defectA) {
+    return { grade: 'GRADE_A', ratePerKg: round2(i.baseRate), overdue: false, reason: 'Full day rate' };
+  }
+  if (inRange(i.moisturePct, rule.moistB) && i.defectPct <= rule.defectB) {
+    return { grade: 'GRADE_B', ratePerKg: round2(i.baseRate * 0.9), overdue: false, reason: '90% of day rate' };
+  }
+  const wet = i.moisturePct > rule.moistB[1];
+  return {
+    grade: 'GRADE_C',
+    ratePerKg: round2(i.baseRate * 0.75),
+    overdue: false,
+    reason: wet ? '75% of day rate · too wet, needs re-drying' : '75% of day rate',
+  };
+}
 
 export interface GradeInput {
   hoursSincePicking: number;

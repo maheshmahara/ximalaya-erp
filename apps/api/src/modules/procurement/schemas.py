@@ -53,6 +53,8 @@ class IntakeCreateRequest(BaseModel):
     floaters_pct: Decimal = Field(..., max_digits=5, decimal_places=2, ge=0)
     defect_pct: Decimal = Field(..., max_digits=5, decimal_places=2, ge=0)
     base_rate_npr: Decimal = Field(..., max_digits=14, decimal_places=2, ge=0)
+    # M1 meter moisture readings (%), required for dry cherry, parchment and green bean
+    moisture_readings: Optional[List[Decimal]] = Field(default=None, max_length=20)
 
 class IntakeRecordResponse(BaseModel):
     id: UUID

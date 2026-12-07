@@ -12,7 +12,16 @@ import {
 } from '@/lib/offlineStore';
 import { useSerialScale } from '@/lib/useSerialScale';
 import PlotLocationPicker, { PlotLocation, Boundary, boundaryHectares } from '@/components/intake/PlotLocationPicker';
-import { gradeCherry, priceUngraded, needsCherryQC, GRADE_LABEL, PULP_DEADLINE_HOURS, Grade } from '@/lib/grading';
+import {
+  gradeCherry,
+  gradeDry,
+  needsCherryQC,
+  DRY_RULES,
+  MIN_MOISTURE_READINGS,
+  GRADE_LABEL,
+  PULP_DEADLINE_HOURS,
+  Grade,
+} from '@/lib/grading';
 
 // ---------- types & small helpers ----------
 
@@ -449,22 +458,33 @@ export default function FieldIntakePage() {
   const [brix, setBrix] = useState(20);
   const [floaters, setFloaters] = useState(2);
   const [defects, setDefects] = useState(1);
+  const [moist, setMoist] = useState<number[]>([]); // M1 meter readings
+  const [moistInput, setMoistInput] = useState('');
   const [baseRate, setBaseRate] = useState(100);
   const [signature, setSignature] = useState<string | null>(null);
   const [saved, setSaved] = useState<IntakeRecord | null>(null);
 
   const net = Math.max(0, r(gross - tare, 3));
   const isRed = needsCherryQC(variety);
-  // Panels shown for this delivery: the Quality panel (2) only for fresh red cherry.
-  const flow = isRed ? [0, 1, 2, 3] : [0, 1, 3];
+  const productLabel = VARIETIES.find((v) => v.value === variety)?.label ?? 'Cherry';
+  // Every product has a Quality step: red cherry by Brix/floaters/hours, the dry products by moisture.
+  const flow = [0, 1, 2, 3];
   const pos = Math.max(0, flow.indexOf(step));
+  const moistAvg = moist.length ? r(moist.reduce((a, b) => a + b, 0) / moist.length, 1) : 0;
   const g = useMemo(
     () =>
       isRed
         ? gradeCherry({ hoursSincePicking: hours, brix, floatersPct: floaters, defectPct: defects, baseRate })
-        : priceUngraded(baseRate),
-    [isRed, hours, brix, floaters, defects, baseRate]
+        : gradeDry({ variety, moisturePct: moistAvg, defectPct: defects, baseRate }),
+    [isRed, variety, hours, brix, floaters, defects, moistAvg, baseRate]
   );
+
+  function addMoisture() {
+    const v = parseFloat(moistInput);
+    if (!Number.isFinite(v) || v < 5 || v > 75) return;
+    setMoist((m) => [...m, r(v, 1)]);
+    setMoistInput('');
+  }
   const payout = r(net * g.ratePerKg, 2);
   const waiting = records.filter((x) => x.syncStatus === 'PENDING').length;
   const failed = records.filter((x) => x.syncStatus === 'FAILED').length;
@@ -519,6 +539,7 @@ export default function FieldIntakePage() {
               brix_reading: r(item.brix, 1),
               floaters_pct: r(item.floatersPct, 2),
               defect_pct: r(item.defectPct ?? 0, 2),
+              moisture_readings: item.moistureReadings?.length ? item.moistureReadings : null,
               base_rate_npr: r(item.baseRatePerKg, 2),
             }),
           });
@@ -594,7 +615,7 @@ export default function FieldIntakePage() {
       .slice(0, 8);
   }, [query, suppliers]);
 
-  const canNext = [!!farmer, net > 0, true, !!signature][step];
+  const canNext = [!!farmer, net > 0, isRed || moist.length >= MIN_MOISTURE_READINGS, !!signature][step];
 
   useEffect(() => {
     setBaseRate(readCache<number>(rateKey(variety), 100));
@@ -609,6 +630,8 @@ export default function FieldIntakePage() {
     setPlotId(null);
     setGross(0);
     setTare(0);
+    setMoist([]);
+    setMoistInput('');
     setSignature(null);
     setSaved(null);
   }
@@ -633,7 +656,9 @@ export default function FieldIntakePage() {
       netWeightKg: net,
       brix: isRed ? brix : 0,
       floatersPct: isRed ? floaters : 0,
-      defectPct: isRed ? defects : 0,
+      defectPct: defects,
+      moistureReadings: isRed ? undefined : moist,
+      moisturePct: isRed ? undefined : moistAvg,
       baseRatePerKg: baseRate,
       premiumPerKg: g.grade === 'GRADE_A' ? 8 : 0,
       grade: g.grade,
@@ -691,7 +716,8 @@ export default function FieldIntakePage() {
         </button>
       </div>
 
-      <h1 className="mt-6 font-display text-3xl text-ink">{isRed ? 'Cherry intake' : `${VARIETIES.find((v) => v.value === variety)?.label} intake`}</h1>
+      <h1 className="mt-6 font-display text-3xl text-ink">Field intake</h1>
+      <p className="mt-1 text-sm text-muted">{productLabel}</p>
 
       {/* Progress */}
       {!saved && (
@@ -909,12 +935,12 @@ export default function FieldIntakePage() {
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <Stepper label="Full crate (gross)" value={gross} onChange={setGross} step={0.5} unit="kg" decimals={3} />
-              <Stepper label="Empty crate (tare)" value={tare} onChange={setTare} step={0.5} unit="kg" decimals={3} />
+              <Stepper label={isRed ? 'Full crate (gross)' : 'Full bags (gross)'} value={gross} onChange={setGross} step={0.5} unit="kg" decimals={3} />
+              <Stepper label={isRed ? 'Empty crate (tare)' : 'Empty bags (tare)'} value={tare} onChange={setTare} step={0.5} unit="kg" decimals={3} />
             </div>
 
             <div className="flex items-baseline justify-between rounded-2xl bg-roast-soft px-5 py-4">
-              <span className="text-roast">Net cherry</span>
+              <span className="text-roast">Net {productLabel.toLowerCase()}</span>
               <span className="tabular font-display text-3xl text-ink">{net.toFixed(1)} kg</span>
             </div>
             {gross > 0 && tare >= gross && (
@@ -976,6 +1002,79 @@ export default function FieldIntakePage() {
           </div>
         )}
 
+        {/* Step 3 (dry cherry, parchment, green bean): moisture + defects */}
+        {!saved && step === 2 && !isRed && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-line bg-paper p-4">
+              <div className="flex items-baseline justify-between">
+                <div className="text-sm text-muted">Moisture readings (M1 meter)</div>
+                <div className="text-xs text-muted">
+                  {moist.length} taken · min {MIN_MOISTURE_READINGS}, 5 recommended
+                </div>
+              </div>
+              <p className="mt-1 text-xs text-muted">Take each reading from a different bag or spot in the lot.</p>
+              <div className="mt-3 flex gap-2">
+                <input
+                  inputMode="decimal"
+                  value={moistInput}
+                  onChange={(e) => setMoistInput(e.target.value.replace(/[^0-9.]/g, ''))}
+                  onKeyDown={(e) => e.key === 'Enter' && addMoisture()}
+                  placeholder="e.g. 11.8"
+                  className="tabular h-14 w-full min-w-0 rounded-xl border border-line bg-cream px-4 font-display text-2xl text-ink focus:border-roast focus:outline-none"
+                />
+                <BigButton onClick={addMoisture} disabled={!moistInput} className="shrink-0 px-6">
+                  Add
+                </BigButton>
+              </div>
+              {moist.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {moist.map((m, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => setMoist(moist.filter((_, j) => j !== i))}
+                      className="tabular min-h-10 rounded-full border border-line bg-cream px-3 text-sm text-ink"
+                      aria-label={`Remove reading ${m}%`}
+                    >
+                      {m}% <span className="text-muted">×</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="mt-3 flex items-baseline justify-between border-t border-line pt-3">
+                <span className="text-sm text-muted">Average moisture</span>
+                <span className="tabular font-display text-3xl text-ink">{moist.length ? `${moistAvg}%` : '–'}</span>
+              </div>
+            </div>
+
+            <Stepper label="Defects & foreign matter" value={defects} onChange={setDefects} step={0.5} unit="%" decimals={2} />
+
+            {moist.length >= MIN_MOISTURE_READINGS ? (
+              <div className={`flex items-center justify-between rounded-2xl border px-5 py-4 ${GRADE_STYLE[g.grade]}`}>
+                <div>
+                  <div className="font-display text-2xl">{GRADE_LABEL[g.grade]}</div>
+                  <div className="text-sm opacity-80">{g.reason}</div>
+                </div>
+                <div className="tabular font-display text-2xl">
+                  {rs(g.ratePerKg)}
+                  <span className="text-sm"> /kg</span>
+                </div>
+              </div>
+            ) : (
+              <p className="rounded-2xl bg-cream px-5 py-4 text-sm text-muted">
+                Add at least {MIN_MOISTURE_READINGS} moisture readings to see the grade.
+              </p>
+            )}
+            {DRY_RULES[variety] && (
+              <p className="text-xs text-muted">
+                Grade A: moisture {DRY_RULES[variety].moistA[0]}–{DRY_RULES[variety].moistA[1]}%, defects{' '}
+                {DRY_RULES[variety].defectA}% or less (full day rate). Grade B: moisture {DRY_RULES[variety].moistB[0]}–
+                {DRY_RULES[variety].moistB[1]}%, defects up to {DRY_RULES[variety].defectB}% (90%). Otherwise Grade C (75%).
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Step 4: confirm & sign */}
         {!saved && step === 3 && farmer && (
           <div className="space-y-4">
@@ -995,7 +1094,9 @@ export default function FieldIntakePage() {
                 <div className="flex justify-between">
                   <dt className="text-muted">Quality</dt>
                   <dd className="text-ink">
-                    {isRed ? `${GRADE_LABEL[g.grade]} · Brix ${brix} · ${hours}h` : 'Graded later at the store'}
+                    {isRed
+                      ? `${GRADE_LABEL[g.grade]} · Brix ${brix} · ${hours}h`
+                      : `${GRADE_LABEL[g.grade]} · moisture ${moistAvg}% · defects ${defects}%`}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between">

@@ -54,6 +54,8 @@ export default function PlotLocationPicker({
   const [layer, setLayer] = useState<'map' | 'sat'>('sat');
   const [drawing, setDrawing] = useState(false);
   const [tick, setTick] = useState(0); // bumps once the Leaflet map exists
+  const [tilesFailed, setTilesFailed] = useState(false);
+  const roRef = useRef<ResizeObserver | null>(null);
 
   const boxRef = useRef<HTMLDivElement>(null);
   const L_ = useRef<any>(null);
@@ -143,6 +145,28 @@ export default function PlotLocationPicker({
         ),
       };
 
+      // Satellite tiles that fail to load (weak data, blocked host) leave a blank map: say so.
+      let errors = 0;
+      tilesRef.current.sat.on('tileerror', () => {
+        errors += 1;
+        if (errors >= 4) setTilesFailed(true);
+      });
+      tilesRef.current.sat.on('load', () => {
+        errors = 0;
+        setTilesFailed(false);
+      });
+
+      // The box changes size (draw mode is taller, the <details> can be folded, phones rotate):
+      // Leaflet must re-measure every time or it draws blank tiles and misplaces the pin.
+      const ro = new ResizeObserver(() => {
+        map.invalidateSize({ pan: false });
+        const cur = live.current;
+        if (cur.boundary.length >= 3) map.fitBounds(cur.boundary, { padding: [24, 24], maxZoom: 18 });
+        else if (cur.value) map.setView([cur.value.lat, cur.value.lng], map.getZoom(), { animate: false });
+      });
+      ro.observe(boxRef.current);
+      roRef.current = ro;
+
       polyRef.current = L.polygon([], { color: '#f2c14e', weight: 3, fillColor: '#f2c14e', fillOpacity: 0.25 }).addTo(map);
       cornersRef.current = L.layerGroup().addTo(map);
 
@@ -230,11 +254,15 @@ export default function PlotLocationPicker({
   useEffect(() => {
     const el = mapRef.current?.getContainer();
     if (el) el.style.cursor = drawing ? 'crosshair' : '';
-    // the map box changes height in draw mode
-    setTimeout(() => mapRef.current?.invalidateSize(), 50);
   }, [drawing, tick]);
 
-  useEffect(() => () => mapRef.current?.remove(), []);
+  useEffect(
+    () => () => {
+      roRef.current?.disconnect();
+      mapRef.current?.remove();
+    },
+    [],
+  );
 
   const ha = boundaryHectares(boundary);
   const chip = (on: boolean) =>
@@ -292,6 +320,13 @@ export default function PlotLocationPicker({
             ref={boxRef}
             className={`isolate w-full overflow-hidden rounded-xl border ${drawing ? 'h-80 border-roast' : 'h-56 border-line'}`}
           />
+
+          {tilesFailed && layer === 'sat' && (
+            <p className="rounded-xl bg-honey-soft px-3 py-2 text-xs text-honey">
+              Satellite images are not loading (weak connection?). Switch to <b>Map</b>, or keep drawing: the corners
+              and area still work without the picture.
+            </p>
+          )}
 
           {drawing && (
             <div className="space-y-2 rounded-xl bg-cream p-3">

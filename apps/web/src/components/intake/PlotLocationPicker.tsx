@@ -316,10 +316,13 @@ export default function PlotLocationPicker({
             </button>
           </div>
 
+          {/* Leaflet adds its own classes to the box it lives in, so React must never rewrite that
+              box's className: the changing size/border classes sit on this outer wrapper instead. */}
           <div
-            ref={boxRef}
             className={`isolate w-full overflow-hidden rounded-xl border ${drawing ? 'h-80 border-roast' : 'h-56 border-line'}`}
-          />
+          >
+            <div ref={boxRef} className="h-full w-full" />
+          </div>
 
           {tilesFailed && layer === 'sat' && (
             <p className="rounded-xl bg-honey-soft px-3 py-2 text-xs text-honey">

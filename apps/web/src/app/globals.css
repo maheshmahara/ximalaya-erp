@@ -35,3 +35,9 @@ body {
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+
+/* Leaflet 1.9.4 draws tiles with mix-blend-mode: plus-lighter, which washes
+   satellite imagery out to blank on this page. Draw tiles normally. */
+.leaflet-container .leaflet-tile-pane img.leaflet-tile {
+  mix-blend-mode: normal;
+}

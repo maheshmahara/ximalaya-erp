@@ -25,6 +25,9 @@ class SupplierCreateRequest(BaseModel):
     name_on_bag_consent: bool = False
     plot_label: Optional[str] = Field(default=None, max_length=64)
     plot_area_hectares: Optional[Decimal] = Field(default=None, ge=0, max_digits=8, decimal_places=4)
+    plot_lat: Optional[float] = Field(default=None, ge=26.0, le=31.0)   # Nepal bounding box
+    plot_lng: Optional[float] = Field(default=None, ge=80.0, le=88.5)
+    plot_gps_accuracy_m: Optional[int] = Field(default=None, ge=0)
 
 class PlotResponse(BaseModel):
     id: UUID
@@ -32,6 +35,8 @@ class PlotResponse(BaseModel):
     area_hectares: Decimal
     altitude_masl: int
     is_eudr_verified: bool
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
 
 class IntakeCreateRequest(BaseModel):
     idempotency_key: str = Field(..., min_length=8, max_length=64)

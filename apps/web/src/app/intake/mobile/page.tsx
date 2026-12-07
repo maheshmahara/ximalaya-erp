@@ -11,6 +11,7 @@ import {
   IntakeRecord,
 } from '@/lib/offlineStore';
 import { useSerialScale } from '@/lib/useSerialScale';
+import PlotLocationPicker, { PlotLocation } from '@/components/intake/PlotLocationPicker';
 import { gradeCherry, GRADE_LABEL, PULP_DEADLINE_HOURS, Grade } from '@/lib/grading';
 
 // ---------- types & small helpers ----------
@@ -35,6 +36,7 @@ const VARIETIES = [
   { value: 'RED_CHERRY', label: 'Fresh red cherry' },
   { value: 'DRY_CHERRY', label: 'Dry cherry' },
   { value: 'PARCHMENT', label: 'Parchment' },
+  { value: 'GREEN_BEANS', label: 'Green bean' },
 ];
 
 const HOUR_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12];
@@ -236,6 +238,7 @@ function NewFarmerForm({
   const [altitude, setAltitude] = useState('');
   const [plotLabel, setPlotLabel] = useState('');
   const [plotArea, setPlotArea] = useState('');
+  const [plotLoc, setPlotLoc] = useState<PlotLocation | null>(null);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -258,13 +261,22 @@ function NewFarmerForm({
           supplier_type: kind,
           payment_method_pref: pay,
           name_on_bag_consent: consent,
-          plot_label: plotLabel.trim() || null,
+          plot_label: plotLabel.trim() || (plotLoc ? 'Main plot' : null),
+          plot_lat: plotLoc?.lat ?? null,
+          plot_lng: plotLoc?.lng ?? null,
+          plot_gps_accuracy_m: plotLoc?.accuracyM ?? null,
           plot_area_hectares: plotArea ? Number(parseFloat(plotArea).toFixed(4)) : null,
         }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(typeof d.detail === 'string' ? d.detail : 'Could not register. Check the details and try again.');
+        const detail =
+          typeof d.detail === 'string'
+            ? d.detail
+            : Array.isArray(d.detail)
+              ? d.detail.map((x: any) => `${(x.loc || []).slice(-1)[0] ?? 'field'}: ${x.msg}`).join('; ')
+              : null;
+        setError(detail ? `${detail} (HTTP ${res.status})` : `Could not register (HTTP ${res.status}). Try again.`);
         return;
       }
       onCreated(d as Supplier);
@@ -346,7 +358,7 @@ function NewFarmerForm({
       </div>
 
       <details className="rounded-xl border border-line px-3 py-2">
-        <summary className="cursor-pointer py-1 text-sm font-medium text-ink">First plot and altitude (optional)</summary>
+        <summary className="cursor-pointer py-1 text-sm font-medium text-ink">First plot and location (optional)</summary>
         <div className="mt-2 grid grid-cols-2 gap-2">
           <label className="col-span-2 block text-sm text-muted">
             Plot name
@@ -360,6 +372,13 @@ function NewFarmerForm({
             Altitude (m)
             <input value={altitude} onChange={(e) => setAltitude(e.target.value.replace(/\D/g, ''))} inputMode="numeric" className={field} />
           </label>
+          <PlotLocationPicker
+            value={plotLoc}
+            onChange={(v) => {
+              setPlotLoc(v);
+              if (v?.altitudeM != null && !altitude) setAltitude(String(Math.max(0, v.altitudeM)));
+            }}
+          />
         </div>
       </details>
 
@@ -801,7 +820,7 @@ export default function FieldIntakePage() {
                 </div>
 
                 <div className="mt-4 text-sm text-muted">What is delivered</div>
-                <div className="mt-2 grid grid-cols-3 gap-2">
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {VARIETIES.map((v) => (
                     <button
                       key={v.value}

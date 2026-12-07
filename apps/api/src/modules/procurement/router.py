@@ -37,7 +37,8 @@ async def list_registered_suppliers(district: str = Query(None), db: AsyncSessio
 async def list_supplier_plots(supplier_id: UUID, db: AsyncSession = Depends(get_db_session)):
     result = await db.execute(
         text(
-            "SELECT id, plot_label, area_hectares, altitude_masl, is_eudr_verified "
+            "SELECT id, plot_label, area_hectares, altitude_masl, is_eudr_verified, "
+            "ST_Y(location_point) AS latitude, ST_X(location_point) AS longitude "
             "FROM farm_plots WHERE supplier_id = :sid ORDER BY plot_label"
         ),
         {"sid": supplier_id},
@@ -86,11 +87,18 @@ async def register_supplier(req: SupplierCreateRequest, db: AsyncSession = Depen
         "pay": req.payment_method_pref, "consent": req.name_on_bag_consent,
     })).mappings().first()
 
-    if req.plot_label:
+    has_point = req.plot_lat is not None and req.plot_lng is not None
+    if req.plot_label or has_point:
         await db.execute(text("""
-            INSERT INTO farm_plots (supplier_id, plot_label, area_hectares, altitude_masl)
-            VALUES (:sid, :label, :area, :alt)
-        """), {"sid": row["id"], "label": req.plot_label.strip(), "area": req.plot_area_hectares or 0, "alt": req.altitude_masl})
+            INSERT INTO farm_plots (supplier_id, plot_label, area_hectares, altitude_masl, location_point)
+            VALUES (:sid, :label, :area, :alt,
+                    CASE WHEN CAST(:lat AS double precision) IS NULL THEN NULL
+                         ELSE ST_SetSRID(ST_MakePoint(CAST(:lng AS double precision), CAST(:lat AS double precision)), 4326) END)
+        """), {
+            "sid": row["id"], "label": (req.plot_label or "Main plot").strip(),
+            "area": req.plot_area_hectares or 0, "alt": req.altitude_masl,
+            "lat": req.plot_lat if has_point else None, "lng": req.plot_lng if has_point else None,
+        })
 
     await db.commit()
     return dict(row)

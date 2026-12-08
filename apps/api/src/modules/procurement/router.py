@@ -130,3 +130,124 @@ async def register_supplier(req: SupplierCreateRequest, db: AsyncSession = Depen
 
     await db.commit()
     return dict(row)
+
+
+# ---------------------------------------------------------------------------
+# Intake dashboard: everything recorded through Field intake, summarised.
+# Days are counted in Nepal time so "today" matches the collection point.
+# ---------------------------------------------------------------------------
+INTAKE_PRODUCTS = ("RED_CHERRY", "DRY_CHERRY", "PARCHMENT", "GREEN_BEANS")
+_RANGE_SQL = """
+    intake_timestamp >= ((date_trunc('day', now() AT TIME ZONE 'Asia/Kathmandu')
+                          - make_interval(days => CAST(:days AS int) - 1 + CAST(:offset AS int)))
+                         AT TIME ZONE 'Asia/Kathmandu')
+    AND intake_timestamp < ((date_trunc('day', now() AT TIME ZONE 'Asia/Kathmandu')
+                          + make_interval(days => 1 - CAST(:offset AS int)))
+                         AT TIME ZONE 'Asia/Kathmandu')
+    AND (CAST(:product AS text) IS NULL OR raw_variety = CAST(:product AS text))
+"""
+
+
+def _f(v):
+    return float(v) if v is not None else 0.0
+
+
+@router.get("/intakes/dashboard")
+async def intake_dashboard(
+    days: int = Query(7, ge=1, le=366),
+    product: str | None = Query(None),
+    db: AsyncSession = Depends(get_db_session),
+):
+    if product and product not in INTAKE_PRODUCTS:
+        raise HTTPException(status_code=422, detail=f"product must be one of {', '.join(INTAKE_PRODUCTS)}")
+    p = {"days": days, "product": product, "offset": 0}
+    prev = {**p, "offset": days}  # the same number of days just before
+
+    totals_sql = f"""
+        SELECT COUNT(*) AS deliveries,
+               COALESCE(SUM(net_weight_kg), 0) AS net_kg,
+               COALESCE(SUM(total_payout_npr), 0) AS payout,
+               COUNT(DISTINCT supplier_id) AS farmers
+        FROM intake_lots WHERE {_RANGE_SQL}
+    """
+    cur = (await db.execute(text(totals_sql), p)).mappings().one()
+    old = (await db.execute(text(totals_sql), prev)).mappings().one()
+
+    by_product = (await db.execute(text(f"""
+        SELECT raw_variety AS product,
+               COUNT(*) AS deliveries,
+               SUM(net_weight_kg) AS net_kg,
+               SUM(total_payout_npr) AS payout,
+               SUM(net_weight_kg) FILTER (WHERE assigned_grade = 'GRADE_A') AS kg_a,
+               SUM(net_weight_kg) FILTER (WHERE assigned_grade = 'GRADE_B') AS kg_b,
+               SUM(net_weight_kg) FILTER (WHERE assigned_grade = 'GRADE_C') AS kg_c,
+               SUM(net_weight_kg) FILTER (WHERE assigned_grade NOT IN ('GRADE_A','GRADE_B','GRADE_C')) AS kg_ungraded,
+               ROUND(AVG(moisture_pct), 1) AS avg_moisture,
+               ROUND(AVG(NULLIF(brix_reading, 0)), 1) AS avg_brix
+        FROM intake_lots WHERE {_RANGE_SQL}
+        GROUP BY raw_variety
+    """), p)).mappings().all()
+
+    daily = (await db.execute(text(f"""
+        SELECT to_char(intake_timestamp AT TIME ZONE 'Asia/Kathmandu', 'YYYY-MM-DD') AS day,
+               raw_variety AS product, SUM(net_weight_kg) AS net_kg, COUNT(*) AS deliveries
+        FROM intake_lots WHERE {_RANGE_SQL}
+        GROUP BY 1, 2 ORDER BY 1
+    """), p)).mappings().all()
+
+    alerts = (await db.execute(text(f"""
+        SELECT COUNT(*) FILTER (WHERE status = 'DELAYED_TRANSIT_COMMERCIAL') AS late_cherry,
+               COUNT(*) FILTER (WHERE status = 'NEEDS_REDRYING') AS needs_redrying,
+               COUNT(*) FILTER (WHERE assigned_grade = 'GRADE_C') AS grade_c
+        FROM intake_lots WHERE {_RANGE_SQL}
+    """), p)).mappings().one()
+
+    farmers = (await db.execute(text(f"""
+        SELECT s.full_name, s.supplier_code, COUNT(*) AS deliveries,
+               SUM(i.net_weight_kg) AS net_kg, SUM(i.total_payout_npr) AS payout
+        FROM intake_lots i JOIN suppliers s ON s.id = i.supplier_id
+        WHERE {_RANGE_SQL.replace('intake_timestamp', 'i.intake_timestamp').replace('raw_variety', 'i.raw_variety')}
+        GROUP BY s.id, s.full_name, s.supplier_code
+        ORDER BY net_kg DESC LIMIT 8
+    """), p)).mappings().all()
+
+    recent = (await db.execute(text(f"""
+        SELECT i.master_lot_code AS lot_code, i.intake_timestamp, s.full_name, s.supplier_code,
+               i.raw_variety AS product, i.net_weight_kg AS net_kg, i.assigned_grade AS grade,
+               i.rate_per_kg_npr AS rate, i.total_payout_npr AS payout, i.moisture_pct, i.brix_reading,
+               i.status
+        FROM intake_lots i JOIN suppliers s ON s.id = i.supplier_id
+        WHERE {_RANGE_SQL.replace('intake_timestamp', 'i.intake_timestamp').replace('raw_variety', 'i.raw_variety')}
+        ORDER BY i.intake_timestamp DESC LIMIT 50
+    """), p)).mappings().all()
+
+    return {
+        "days": days,
+        "product": product,
+        "totals": {
+            "deliveries": cur["deliveries"], "net_kg": _f(cur["net_kg"]), "payout": _f(cur["payout"]),
+            "farmers": cur["farmers"],
+            "avg_rate": round(_f(cur["payout"]) / _f(cur["net_kg"]), 2) if cur["net_kg"] else 0.0,
+        },
+        "previous": {
+            "deliveries": old["deliveries"], "net_kg": _f(old["net_kg"]), "payout": _f(old["payout"]),
+            "farmers": old["farmers"],
+        },
+        "by_product": [
+            {k: (_f(v) if k not in ("product", "deliveries") else v) for k, v in r.items()}
+            | {"avg_moisture": _f(r["avg_moisture"]) if r["avg_moisture"] is not None else None,
+               "avg_brix": _f(r["avg_brix"]) if r["avg_brix"] is not None else None}
+            for r in by_product
+        ],
+        "daily": [{"day": r["day"], "product": r["product"], "net_kg": _f(r["net_kg"]),
+                   "deliveries": r["deliveries"]} for r in daily],
+        "alerts": dict(alerts),
+        "top_farmers": [{**dict(r), "net_kg": _f(r["net_kg"]), "payout": _f(r["payout"])} for r in farmers],
+        "recent": [
+            {**dict(r), "intake_timestamp": r["intake_timestamp"].isoformat(), "net_kg": _f(r["net_kg"]),
+             "rate": _f(r["rate"]), "payout": _f(r["payout"]),
+             "moisture_pct": _f(r["moisture_pct"]) if r["moisture_pct"] is not None else None,
+             "brix_reading": _f(r["brix_reading"])}
+            for r in recent
+        ],
+    }

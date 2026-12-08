@@ -22,6 +22,7 @@ export const NAV: NavGroup[] = [
     label: "Sourcing",
     items: [
       { label: "Procurement", href: "/procurement" },
+      { label: "Intake dashboard", href: "/intake" },
       { label: "Field intake", href: "/intake/mobile" },
       { label: "Farm map", href: "/traceability/map" },
     ],

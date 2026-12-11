@@ -11,6 +11,7 @@ import {
   IntakeRecord,
 } from '@/lib/offlineStore';
 import { useSerialScale } from '@/lib/useSerialScale';
+import { ProductArt, PRODUCT_THEME } from '@/components/intake/ProductArt';
 import PlotLocationPicker, { PlotLocation, Boundary, boundaryHectares } from '@/components/intake/PlotLocationPicker';
 import {
   gradeCherry,
@@ -897,18 +898,36 @@ export default function FieldIntakePage() {
 
                 <div className="mt-4 text-sm text-muted">What is delivered</div>
                 <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {VARIETIES.map((v) => (
-                    <button
-                      key={v.value}
-                      type="button"
-                      onClick={() => setVariety(v.value)}
-                      className={`min-h-12 rounded-xl border px-2 text-sm ${
-                        variety === v.value ? 'border-gold bg-gold-soft font-semibold text-ink shadow-sm' : 'border-gold/25 bg-white/60 text-ink'
-                      }`}
-                    >
-                      {v.label}
-                    </button>
-                  ))}
+                  {VARIETIES.map((v) => {
+                    const on = variety === v.value;
+                    const th = PRODUCT_THEME[v.value];
+                    return (
+                      <button
+                        key={v.value}
+                        type="button"
+                        onClick={() => setVariety(v.value)}
+                        aria-pressed={on}
+                        className={`relative flex min-h-28 flex-col items-center justify-end gap-1 overflow-hidden rounded-2xl border px-2 pb-2.5 pt-2 text-sm transition-all ${
+                          on ? 'scale-[1.02] font-semibold shadow-lg ring-2 ring-gold ring-offset-2 ring-offset-transparent' : 'border-white/70 shadow-sm hover:shadow-md'
+                        }`}
+                        style={{
+                          background: on ? th?.bg : th?.soft,
+                          color: on ? th?.text : th?.softText,
+                          borderColor: on ? th?.ring : undefined,
+                        }}
+                      >
+                        {/* glass sheen over the colour */}
+                        <span className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/35 to-transparent" />
+                        <ProductArt product={v.value} className={`relative h-14 w-full ${on ? '' : 'opacity-90'}`} />
+                        <span className="relative leading-tight">{v.label}</span>
+                        {on && (
+                          <span className="absolute right-2 top-2 grid h-5 w-5 place-items-center rounded-full bg-white/90 text-[11px] font-bold text-ink shadow">
+                            ✓
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}

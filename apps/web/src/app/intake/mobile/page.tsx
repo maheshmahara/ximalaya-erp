@@ -83,13 +83,15 @@ const rateKey = (variety: string) => (variety === 'RED_CHERRY' ? 'xcc_base_rate'
 // ---------- small UI pieces ----------
 
 function BigButton(
-  props: React.ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'primary' | 'quiet' }
+  props: React.ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'primary' | 'quiet' | 'night' }
 ) {
   const { tone = 'primary', className = '', ...rest } = props;
   const toneCls =
     tone === 'primary'
-      ? 'bg-roast text-cream hover:bg-ink disabled:bg-line-strong disabled:text-paper'
-      : 'border border-line bg-paper text-ink hover:border-line-strong disabled:opacity-50';
+      ? 'gold-fill disabled:bg-none disabled:bg-line-strong disabled:text-paper disabled:shadow-none disabled:filter-none'
+      : tone === 'night'
+        ? 'border border-gold/45 bg-white/5 text-gold-bright hover:bg-white/10 disabled:opacity-40'
+        : 'glass text-ink hover:bg-white/80 disabled:opacity-50';
   return (
     <button
       {...rest}
@@ -117,14 +119,14 @@ function Stepper({
 }) {
   const set = (v: number) => onChange(r(Math.max(min, v), decimals));
   return (
-    <div className="rounded-2xl border border-line bg-paper p-4">
+    <div className="glass rounded-2xl p-4">
       <div className="text-sm text-muted">{label}</div>
       <div className="mt-2 flex items-center gap-3">
         <button
           type="button"
           aria-label={`Less ${label}`}
           onClick={() => set(value - step)}
-          className="grid h-12 w-12 place-items-center rounded-xl border border-line text-2xl text-ink active:bg-roast-soft"
+          className="grid h-12 w-12 place-items-center rounded-xl border border-gold/30 bg-white/80 text-2xl text-ink shadow-sm active:bg-gold-soft"
         >
           −
         </button>
@@ -132,13 +134,13 @@ function Stepper({
           inputMode="decimal"
           value={value}
           onChange={(e) => set(parseFloat(e.target.value) || 0)}
-          className="tabular h-12 w-full min-w-0 rounded-xl border border-line bg-cream text-center font-display text-2xl text-ink focus:border-roast focus:outline-none"
+          className="tabular h-12 w-full min-w-0 rounded-xl border border-white/80 bg-white/70 text-center font-display text-2xl text-ink focus:border-gold focus:outline-none"
         />
         <button
           type="button"
           aria-label={`More ${label}`}
           onClick={() => set(value + step)}
-          className="grid h-12 w-12 place-items-center rounded-xl border border-line text-2xl text-ink active:bg-roast-soft"
+          className="grid h-12 w-12 place-items-center rounded-xl border border-gold/30 bg-white/80 text-2xl text-ink shadow-sm active:bg-gold-soft"
         >
           +
         </button>
@@ -174,13 +176,13 @@ function SignatureField({ onChange }: { onChange: (png: string | null) => void }
   };
 
   return (
-    <div className="rounded-2xl border border-line bg-paper p-4">
+    <div className="glass rounded-2xl p-4">
       <div className="flex items-center justify-between">
         <div className="text-sm text-muted">Farmer signature</div>
         {signed && (
           <button
             type="button"
-            className="text-sm font-medium text-roast"
+            className="text-sm font-medium text-gold-deep"
             onClick={() => {
               const c = ref.current;
               c?.getContext('2d')?.clearRect(0, 0, c.width, c.height);
@@ -194,7 +196,7 @@ function SignatureField({ onChange }: { onChange: (png: string | null) => void }
       </div>
       <canvas
         ref={ref}
-        className="mt-2 h-36 w-full touch-none rounded-xl border border-dashed border-line-strong bg-cream"
+        className="mt-2 h-36 w-full touch-none rounded-xl border border-dashed border-gold/50 bg-white/60"
         onPointerDown={(e) => {
           const ctx = e.currentTarget.getContext('2d');
           const p = point(e);
@@ -303,12 +305,12 @@ function NewFarmerForm({
     }
   }
 
-  const field = 'mt-1 h-12 w-full rounded-xl border border-line bg-cream px-3 text-base text-ink focus:border-roast focus:outline-none';
+  const field = 'mt-1 h-12 w-full rounded-xl border border-white/80 bg-white/70 px-3 text-base text-ink focus:border-gold focus:outline-none';
   const chip = (on: boolean) =>
-    `min-h-11 rounded-xl border px-3 text-sm ${on ? 'border-roast bg-roast-soft font-semibold text-roast' : 'border-line text-ink'}`;
+    `min-h-11 rounded-xl border px-3 text-sm ${on ? 'border-gold bg-gold-soft font-semibold text-ink shadow-sm' : 'border-gold/25 bg-white/60 text-ink'}`;
 
   return (
-    <div className="space-y-4 rounded-2xl border border-line bg-paper p-4">
+    <div className="space-y-4 glass rounded-2xl p-4">
       <div className="flex items-center justify-between">
         <div className="font-display text-xl text-ink">New farmer</div>
         <button type="button" onClick={onCancel} className="text-sm font-medium text-muted hover:text-ink">
@@ -373,7 +375,7 @@ function NewFarmerForm({
         </div>
       </div>
 
-      <details className="rounded-xl border border-line px-3 py-2">
+      <details className="rounded-xl border border-white/80 bg-white/40 px-3 py-2">
         <summary className="cursor-pointer py-1 text-sm font-medium text-ink">First plot and location (optional)</summary>
         <div className="mt-2 grid grid-cols-2 gap-2">
           <label className="col-span-2 block text-sm text-muted">
@@ -676,9 +678,18 @@ export default function FieldIntakePage() {
   // ---------- render ----------
 
   return (
+    <div className="xi-stage min-h-screen">
     <div className="mx-auto max-w-xl px-4 pb-16 pt-5 sm:px-6">
-      {/* Status bar */}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Hero: brand, product and the tablet's status */}
+      <div className="glass-night relative overflow-hidden rounded-3xl px-5 pb-5 pt-4">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/brand/ximalaya-mark.png"
+        alt=""
+        aria-hidden
+        className="pointer-events-none absolute -bottom-8 -right-6 w-60 opacity-[0.18]"
+      />
+      <div className="relative flex flex-wrap items-center gap-2">
         <span
           className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm ${
             online ? 'bg-leaf-soft text-leaf' : 'bg-honey-soft text-honey'
@@ -692,7 +703,7 @@ export default function FieldIntakePage() {
           onClick={() => sync()}
           disabled={!online || syncing || (waiting === 0 && failed === 0)}
           className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
-            waiting > 0 ? 'border-honey/40 bg-honey-soft text-honey' : 'border-line bg-paper text-muted'
+            waiting > 0 ? 'border-honey/40 bg-honey-soft text-honey' : 'border-white/20 bg-white/10 text-night-text'
           }`}
         >
           {syncing
@@ -708,16 +719,20 @@ export default function FieldIntakePage() {
           type="button"
           onClick={scale.isConnected ? scale.disconnect : scale.connect}
           className={`ml-auto inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
-            scale.isConnected ? 'border-leaf/40 bg-leaf-soft text-leaf' : 'border-line bg-paper text-ink'
+            scale.isConnected ? 'border-leaf/40 bg-leaf-soft text-leaf' : 'border-white/20 bg-white/10 text-night-text'
           }`}
         >
-          <span className={`h-2 w-2 rounded-full ${scale.isConnected ? 'bg-leaf' : 'bg-line-strong'}`} />
+          <span className={`h-2 w-2 rounded-full ${scale.isConnected ? 'bg-leaf' : 'bg-night-muted'}`} />
           {scale.isConnected ? 'Scale connected' : 'Connect scale'}
         </button>
       </div>
 
-      <h1 className="mt-6 font-display text-3xl text-ink">Field intake</h1>
-      <p className="mt-1 text-sm text-muted">{productLabel}</p>
+      <div className="relative mt-6">
+        <div className="text-[11px] uppercase tracking-[0.22em] text-night-muted">Ximalaya · Collection point</div>
+        <h1 className="gold-text mt-1 font-display text-4xl">Field intake</h1>
+        <p className="mt-1 text-sm text-night-text">{productLabel}</p>
+      </div>
+      </div>
 
       {/* Progress */}
       {!saved && (
@@ -731,7 +746,7 @@ export default function FieldIntakePage() {
                 className="w-full text-left"
                 aria-current={i === pos ? 'step' : undefined}
               >
-                <div className={`h-1.5 rounded-full ${i <= pos ? 'bg-roast' : 'bg-line'}`} />
+                <div className={`h-1.5 rounded-full ${i <= pos ? 'gold-fill' : 'bg-white/70'}`} />
                 <div className={`mt-1.5 text-xs ${i === pos ? 'font-semibold text-ink' : 'text-muted'}`}>
                   {i + 1}. {STEPS[panel]}
                 </div>
@@ -767,10 +782,10 @@ export default function FieldIntakePage() {
           <div className="space-y-4">
             {farmer ? (
               /* Chosen farmer: everyone else is hidden */
-              <div className="rounded-2xl border border-roast/40 bg-roast-soft p-4">
+              <div className="glass rounded-2xl border-l-4 !border-l-gold p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="text-xs uppercase tracking-[0.12em] text-roast">Farmer</div>
+                    <div className="text-xs uppercase tracking-[0.12em] text-gold-deep">Farmer</div>
                     <div className="mt-1 text-lg font-semibold text-ink">{farmer.full_name}</div>
                     <div className="text-sm text-muted">
                       {farmer.phone_number} · {farmer.district} · {farmer.supplier_code}
@@ -784,7 +799,7 @@ export default function FieldIntakePage() {
                       setPlotId(null);
                       setQuery('');
                     }}
-                    className="min-h-11 rounded-xl border border-line bg-paper px-4 text-sm font-medium text-ink"
+                    className="glass min-h-11 rounded-xl px-4 text-sm font-medium text-ink"
                   >
                     Change
                   </button>
@@ -805,7 +820,7 @@ export default function FieldIntakePage() {
                 }}
               />
             ) : (
-              <div className="rounded-2xl border border-line bg-paper p-4">
+              <div className="glass rounded-2xl p-4">
                 <label htmlFor="farmer-search" className="text-sm text-muted">
                   Find the farmer by name, phone or code
                 </label>
@@ -815,7 +830,7 @@ export default function FieldIntakePage() {
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="e.g. Sita or 9847…"
                   autoComplete="off"
-                  className="mt-2 h-14 w-full rounded-xl border border-line bg-cream px-4 text-lg text-ink focus:border-roast focus:outline-none"
+                  className="mt-2 h-14 w-full rounded-xl border border-white/80 bg-white/70 px-4 text-lg text-ink focus:border-gold focus:outline-none"
                 />
                 {listNote && <p className="mt-2 text-sm text-honey">{listNote}</p>}
                 {query.trim() !== '' && (
@@ -825,7 +840,7 @@ export default function FieldIntakePage() {
                         <button
                           type="button"
                           onClick={() => setFarmer(s)}
-                          className="block w-full rounded-xl px-3 py-3 text-left hover:bg-cream"
+                          className="block w-full rounded-xl px-3 py-3 text-left hover:bg-gold-soft/60"
                         >
                           <span className="block font-semibold text-ink">{s.full_name}</span>
                           <span className="block text-sm text-muted">
@@ -845,7 +860,7 @@ export default function FieldIntakePage() {
                 <button
                   type="button"
                   onClick={() => setRegistering(true)}
-                  className="mt-3 min-h-12 w-full rounded-xl border border-dashed border-line-strong text-sm font-semibold text-roast hover:bg-roast-soft/50"
+                  className="mt-3 min-h-12 w-full rounded-xl border border-dashed border-gold/60 bg-white/40 text-sm font-semibold text-gold-deep hover:bg-gold-soft/60"
                 >
                   + Register a new farmer
                 </button>
@@ -853,7 +868,7 @@ export default function FieldIntakePage() {
             )}
 
             {farmer && (
-              <div className="rounded-2xl border border-line bg-paper p-4">
+              <div className="glass rounded-2xl p-4">
                 <div className="text-sm text-muted">Plot</div>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {plots.map((p) => (
@@ -862,7 +877,7 @@ export default function FieldIntakePage() {
                       type="button"
                       onClick={() => setPlotId(p.id)}
                       className={`min-h-12 rounded-xl border px-4 text-sm ${
-                        plotId === p.id ? 'border-roast bg-roast-soft font-semibold text-roast' : 'border-line text-ink'
+                        plotId === p.id ? 'border-gold bg-gold-soft font-semibold text-ink shadow-sm' : 'border-gold/25 bg-white/60 text-ink'
                       }`}
                     >
                       {p.plot_label}
@@ -873,7 +888,7 @@ export default function FieldIntakePage() {
                     type="button"
                     onClick={() => setPlotId(null)}
                     className={`min-h-12 rounded-xl border px-4 text-sm ${
-                      plotId === null ? 'border-roast bg-roast-soft font-semibold text-roast' : 'border-line text-muted'
+                      plotId === null ? 'border-gold bg-gold-soft font-semibold text-ink shadow-sm' : 'border-gold/25 bg-white/60 text-muted'
                     }`}
                   >
                     No plot / not sure
@@ -888,7 +903,7 @@ export default function FieldIntakePage() {
                       type="button"
                       onClick={() => setVariety(v.value)}
                       className={`min-h-12 rounded-xl border px-2 text-sm ${
-                        variety === v.value ? 'border-roast bg-roast-soft font-semibold text-roast' : 'border-line text-ink'
+                        variety === v.value ? 'border-gold bg-gold-soft font-semibold text-ink shadow-sm' : 'border-gold/25 bg-white/60 text-ink'
                       }`}
                     >
                       {v.label}
@@ -903,13 +918,15 @@ export default function FieldIntakePage() {
         {/* Step 2: weigh */}
         {!saved && step === 1 && (
           <div className="space-y-4">
-            <div className="rounded-2xl border border-line bg-paper p-5 text-center">
-              <div className="text-sm text-muted">
+            <div className="glass-night rounded-3xl p-5 text-center">
+              <div className="text-sm text-night-muted">
                 {scale.isConnected ? (scale.isStable ? 'Scale reading · stable' : 'Scale reading · settling…') : 'Scale not connected'}
               </div>
-              <div className="tabular mt-2 font-display text-6xl text-ink sm:text-7xl">
-                {scale.isConnected && scale.liveWeight !== null ? scale.liveWeight.toFixed(1) : '—'}
-                <span className="ml-2 text-2xl text-muted">kg</span>
+              <div className="tabular mt-2 font-display text-6xl sm:text-7xl">
+                <span className="gold-text">
+                  {scale.isConnected && scale.liveWeight !== null ? scale.liveWeight.toFixed(1) : '—'}
+                </span>
+                <span className="ml-2 text-2xl text-night-muted">kg</span>
               </div>
               {scale.isConnected ? (
                 <div className="mt-4 grid grid-cols-2 gap-2">
@@ -920,7 +937,7 @@ export default function FieldIntakePage() {
                     Capture full crate
                   </BigButton>
                   <BigButton
-                    tone="quiet"
+                    tone="night"
                     disabled={scale.liveWeight === null}
                     onClick={() => scale.liveWeight !== null && setTare(r(scale.liveWeight, 3))}
                   >
@@ -928,7 +945,7 @@ export default function FieldIntakePage() {
                   </BigButton>
                 </div>
               ) : (
-                <BigButton tone="quiet" className="mt-4 w-full" onClick={scale.connect}>
+                <BigButton tone="night" className="mt-4 w-full" onClick={scale.connect}>
                   Connect scale (Chrome or Edge)
                 </BigButton>
               )}
@@ -939,9 +956,9 @@ export default function FieldIntakePage() {
               <Stepper label={isRed ? 'Empty crate (tare)' : 'Empty bags (tare)'} value={tare} onChange={setTare} step={0.5} unit="kg" decimals={3} />
             </div>
 
-            <div className="flex items-baseline justify-between rounded-2xl bg-roast-soft px-5 py-4">
-              <span className="text-roast">Net {productLabel.toLowerCase()}</span>
-              <span className="tabular font-display text-3xl text-ink">{net.toFixed(1)} kg</span>
+            <div className="glass-night flex items-baseline justify-between rounded-2xl px-5 py-4">
+              <span className="text-night-text">Net {productLabel.toLowerCase()}</span>
+              <span className="tabular gold-text font-display text-3xl">{net.toFixed(1)} kg</span>
             </div>
             {gross > 0 && tare >= gross && (
               <p className="text-sm text-cherry">The empty crate weighs as much as the full one. Check the readings.</p>
@@ -952,7 +969,7 @@ export default function FieldIntakePage() {
         {/* Step 3: quality */}
         {!saved && step === 2 && isRed && (
           <div className="space-y-4">
-            <div className="rounded-2xl border border-line bg-paper p-4">
+            <div className="glass rounded-2xl p-4">
               <div className="text-sm text-muted">Hours since picking</div>
               <div className="mt-2 grid grid-cols-5 gap-2">
                 {HOUR_CHOICES.map((h) => (
@@ -964,8 +981,8 @@ export default function FieldIntakePage() {
                       hours === h
                         ? h > PULP_DEADLINE_HOURS
                           ? 'border-cherry bg-cherry-soft font-semibold text-cherry'
-                          : 'border-roast bg-roast-soft font-semibold text-roast'
-                        : 'border-line text-ink'
+                          : 'border-gold bg-gold-soft font-semibold text-ink shadow-sm'
+                        : 'border-gold/25 bg-white/60 text-ink'
                     }`}
                   >
                     {h > PULP_DEADLINE_HOURS ? `${h}h+` : `${h}h`}
@@ -1005,7 +1022,7 @@ export default function FieldIntakePage() {
         {/* Step 3 (dry cherry, parchment, green bean): moisture + defects */}
         {!saved && step === 2 && !isRed && (
           <div className="space-y-4">
-            <div className="rounded-2xl border border-line bg-paper p-4">
+            <div className="glass rounded-2xl p-4">
               <div className="flex items-baseline justify-between">
                 <div className="text-sm text-muted">Moisture readings (M1 meter)</div>
                 <div className="text-xs text-muted">
@@ -1020,7 +1037,7 @@ export default function FieldIntakePage() {
                   onChange={(e) => setMoistInput(e.target.value.replace(/[^0-9.]/g, ''))}
                   onKeyDown={(e) => e.key === 'Enter' && addMoisture()}
                   placeholder="e.g. 11.8"
-                  className="tabular h-14 w-full min-w-0 rounded-xl border border-line bg-cream px-4 font-display text-2xl text-ink focus:border-roast focus:outline-none"
+                  className="tabular h-14 w-full min-w-0 rounded-xl border border-white/80 bg-white/70 px-4 font-display text-2xl text-ink focus:border-gold focus:outline-none"
                 />
                 <BigButton onClick={addMoisture} disabled={!moistInput} className="shrink-0 px-6">
                   Add
@@ -1033,7 +1050,7 @@ export default function FieldIntakePage() {
                       key={i}
                       type="button"
                       onClick={() => setMoist(moist.filter((_, j) => j !== i))}
-                      className="tabular min-h-10 rounded-full border border-line bg-cream px-3 text-sm text-ink"
+                      className="tabular min-h-10 rounded-full border border-white/80 bg-white/70 px-3 text-sm text-ink"
                       aria-label={`Remove reading ${m}%`}
                     >
                       {m}% <span className="text-muted">×</span>
@@ -1041,7 +1058,7 @@ export default function FieldIntakePage() {
                   ))}
                 </div>
               )}
-              <div className="mt-3 flex items-baseline justify-between border-t border-line pt-3">
+              <div className="mt-3 flex items-baseline justify-between border-t border-gold/25 pt-3">
                 <span className="text-sm text-muted">Average moisture</span>
                 <span className="tabular font-display text-3xl text-ink">{moist.length ? `${moistAvg}%` : '–'}</span>
               </div>
@@ -1061,7 +1078,7 @@ export default function FieldIntakePage() {
                 </div>
               </div>
             ) : (
-              <p className="rounded-2xl bg-cream px-5 py-4 text-sm text-muted">
+              <p className="glass rounded-2xl px-5 py-4 text-sm text-muted">
                 Add at least {MIN_MOISTURE_READINGS} moisture readings to see the grade.
               </p>
             )}
@@ -1078,7 +1095,7 @@ export default function FieldIntakePage() {
         {/* Step 4: confirm & sign */}
         {!saved && step === 3 && farmer && (
           <div className="space-y-4">
-            <div className="rounded-2xl border border-line bg-paper p-5">
+            <div className="glass rounded-2xl p-5">
               <div className="font-semibold text-ink">{farmer.full_name}</div>
               <div className="text-sm text-muted">
                 {plots.find((p) => p.id === plotId)?.plot_label || 'No plot'} ·{' '}
@@ -1111,7 +1128,7 @@ export default function FieldIntakePage() {
                         setBaseRate(v);
                         writeCache(rateKey(variety), v);
                       }}
-                      className="tabular h-9 w-20 rounded-lg border border-line bg-cream text-right text-ink focus:border-roast focus:outline-none"
+                      className="tabular h-9 w-20 rounded-lg border border-white/80 bg-white/70 text-right text-ink focus:border-gold focus:outline-none"
                     />
                   </dd>
                 </div>
@@ -1120,9 +1137,9 @@ export default function FieldIntakePage() {
                   <dd className="tabular text-ink">{rs(g.ratePerKg)} /kg</dd>
                 </div>
               </dl>
-              <div className="mt-4 flex items-baseline justify-between border-t border-line pt-4">
+              <div className="mt-4 flex items-baseline justify-between border-t border-gold/25 pt-4">
                 <span className="text-ink">Pay the farmer</span>
-                <span className="tabular font-display text-4xl text-roast">{rs(payout)}</span>
+                <span className="tabular font-display text-4xl text-gold-deep">{rs(payout)}</span>
               </div>
             </div>
             <SignatureField onChange={setSignature} />
@@ -1158,7 +1175,7 @@ export default function FieldIntakePage() {
         </div>
         <ul className="mt-3 space-y-2">
           {records.slice(0, 30).map((x) => (
-            <li key={x.localId} className="rounded-2xl border border-line bg-paper px-4 py-3">
+            <li key={x.localId} className="glass rounded-2xl px-4 py-3">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="font-medium text-ink">{x.farmerName}</div>
@@ -1190,7 +1207,7 @@ export default function FieldIntakePage() {
                   {x.supplierId && (
                     <button
                       type="button"
-                      className="text-xs font-semibold text-roast"
+                      className="text-xs font-semibold text-gold-deep"
                       onClick={async () => {
                         await markIntakeForRetry(x.localId);
                         await loadRecords();
@@ -1207,6 +1224,7 @@ export default function FieldIntakePage() {
           {records.length === 0 && <li className="text-sm text-muted">No deliveries recorded on this tablet yet.</li>}
         </ul>
       </section>
+    </div>
     </div>
   );
 }

@@ -215,7 +215,7 @@ export default function PlotLocationPicker({
     if (!pinRef.current) {
       const icon = L.divIcon({
         className: '',
-        html: '<div style="width:22px;height:22px;border-radius:50% 50% 50% 0;background:#6b3e26;border:3px solid #faf6f0;transform:rotate(-45deg);box-shadow:0 1px 4px rgba(0,0,0,.5)"></div>',
+        html: '<div style="width:22px;height:22px;border-radius:50% 50% 50% 0;background:#1e1d21;border:3px solid #efc45f;transform:rotate(-45deg);box-shadow:0 1px 4px rgba(0,0,0,.5)"></div>',
         iconSize: [22, 22],
         iconAnchor: [11, 22],
       });

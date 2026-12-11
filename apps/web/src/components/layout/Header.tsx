@@ -56,14 +56,21 @@ export default function Header({ onMenu }: { onMenu?: () => void }) {
               <path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" />
             </svg>
           </button>
-          <span className="font-display text-lg text-ink lg:hidden">Ximalaya</span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/brand/ximalaya-logo.png"
+            alt="Ximalaya"
+            width={598}
+            height={298}
+            className="h-10 w-auto rounded-lg bg-night px-2 py-1 lg:hidden"
+          />
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
           <button
             onClick={handlePrintLabels}
             title="Download an A4 sheet of 24 lot labels"
-            className="rounded-lg border border-line bg-paper px-3 py-1.5 text-sm text-ink transition-colors hover:border-line-strong"
+            className="hidden whitespace-nowrap rounded-lg border border-line bg-paper px-3 py-1.5 text-sm text-ink transition-colors hover:border-line-strong sm:inline-block"
           >
             Print labels
           </button>
@@ -90,7 +97,7 @@ export default function Header({ onMenu }: { onMenu?: () => void }) {
           ) : (
             <button
               onClick={openLoginModal}
-              className="rounded-lg bg-roast px-4 py-1.5 text-sm font-semibold text-cream transition-colors hover:bg-ink"
+              className="whitespace-nowrap rounded-lg bg-roast px-4 py-1.5 text-sm font-semibold text-cream transition-colors hover:bg-gold-deep"
             >
               Sign in
             </button>

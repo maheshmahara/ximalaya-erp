@@ -1,21 +1,37 @@
 @import "tailwindcss";
 
-/* Ximalaya design tokens: warm coffee, light */
+/* Ximalaya brand tokens, taken from the logo: gold mountains on charcoal.
+   "roast" stays the name of the primary/action colour so existing pages pick it up. */
 @theme {
-  --color-cream: #faf6f0;
+  --color-cream: #f8f6f2;
   --color-paper: #ffffff;
-  --color-line: #e9dfd2;
-  --color-line-strong: #d9c9b6;
-  --color-ink: #2a1c13;
-  --color-muted: #7a6758;
-  --color-roast: #6b3e26;
-  --color-roast-soft: #f3e8de;
+  --color-line: #e7e2d9;
+  --color-line-strong: #d3cabb;
+  --color-ink: #1e1d21;
+  --color-muted: #6f6a63;
+  --color-roast: #1e1d21; /* primary buttons, selected states */
+  --color-roast-soft: #f6ecd6; /* selected chips, highlights (gold tint) */
+
+  /* Brand gold, sampled from the logo */
+  --color-gold: #d49c3d;
+  --color-gold-bright: #efc45f;
+  --color-gold-deep: #8a5d14; /* gold for text on light backgrounds (5.7:1) */
+  --color-gold-soft: #f6ecd6;
+
+  /* Logo background, used for the sidebar */
+  --color-night: #1e1d21;
+  --color-night-2: #2a292e;
+  --color-night-line: #36343b;
+  --color-night-text: #d9d4cb;
+  --color-night-muted: #8f8a82;
+
   --color-cherry: #a8322a;
   --color-cherry-soft: #f8e5e2;
   --color-leaf: #2f6b45;
   --color-leaf-soft: #e3f0e7;
-  --color-honey: #a86a12;
-  --color-honey-soft: #f8edd9;
+  /* warning amber, kept apart from the brand gold */
+  --color-honey: #b45309;
+  --color-honey-soft: #fdf0e1;
 
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;

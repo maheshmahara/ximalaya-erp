@@ -64,12 +64,12 @@ const PRODUCTS: { key: Product; label: string; color: string }[] = [
 ];
 const P = Object.fromEntries(PRODUCTS.map((p) => [p.key, p])) as Record<Product, (typeof PRODUCTS)[number]>;
 
-// Grades are ordered, so they use one hue light → dark (roast brown).
+// Grades are ordered, so they use one hue dark → light (brand gold).
 const GRADES = [
-  { key: 'kg_a', label: 'Grade A', color: '#5a3320' },
-  { key: 'kg_b', label: 'Grade B', color: '#a7795a' },
-  { key: 'kg_c', label: 'Grade C', color: '#dcc6b2' },
-  { key: 'kg_ungraded', label: 'Not graded', color: '#ebe6df' },
+  { key: 'kg_a', label: 'Grade A', color: '#6e4a10' },
+  { key: 'kg_b', label: 'Grade B', color: '#c48f34' },
+  { key: 'kg_c', label: 'Grade C', color: '#ead3a0' },
+  { key: 'kg_ungraded', label: 'Not graded', color: '#e9e5de' },
 ] as const;
 
 const RANGES = [
@@ -560,7 +560,7 @@ export default function IntakeDashboardPage() {
                           <span className="tabular shrink-0 text-ink">{kg(f.net_kg)}</span>
                         </div>
                         <div className="mt-1 h-1.5 rounded-full bg-cream">
-                          <div className="h-1.5 rounded-full bg-roast" style={{ width: `${(f.net_kg / maxFarmerKg) * 100}%` }} />
+                          <div className="h-1.5 rounded-full bg-gold" style={{ width: `${(f.net_kg / maxFarmerKg) * 100}%` }} />
                         </div>
                         <div className="mt-0.5 text-xs text-muted">
                           {f.supplier_code} · {f.deliveries} deliver{f.deliveries === 1 ? 'y' : 'ies'} · {rs(f.payout)}

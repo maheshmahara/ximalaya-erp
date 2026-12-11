@@ -417,7 +417,7 @@ function NewFarmerForm({
       </details>
 
       <label className="flex items-center gap-3 text-sm text-ink">
-        <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="h-5 w-5 accent-[#6b3e26]" />
+        <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="h-5 w-5 accent-[#1e1d21]" />
         Farmer agrees to have their name printed on the coffee bag
       </label>
 

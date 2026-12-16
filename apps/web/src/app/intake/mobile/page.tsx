@@ -11,7 +11,15 @@ import {
   IntakeRecord,
 } from '@/lib/offlineStore';
 import { useSerialScale } from '@/lib/useSerialScale';
-import { ProductArt, PRODUCT_THEME } from '@/components/intake/ProductArt';
+import { PRODUCT_THEME } from '@/components/intake/ProductArt';
+
+// Round product photos (public/products), shown as the product buttons
+const PRODUCT_IMG: Record<string, string> = {
+  RED_CHERRY: '/products/red-cherry.png',
+  DRY_CHERRY: '/products/dry-cherry.png',
+  PARCHMENT: '/products/parchment.png',
+  GREEN_BEANS: '/products/green-bean.png',
+};
 import PlotLocationPicker, { PlotLocation, Boundary, boundaryHectares } from '@/components/intake/PlotLocationPicker';
 import {
   gradeCherry,
@@ -897,7 +905,7 @@ export default function FieldIntakePage() {
                 </div>
 
                 <div className="mt-4 text-sm text-muted">What is delivered</div>
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="mt-3 flex flex-wrap justify-around gap-3">
                   {VARIETIES.map((v) => {
                     const on = variety === v.value;
                     const th = PRODUCT_THEME[v.value];
@@ -907,21 +915,33 @@ export default function FieldIntakePage() {
                         type="button"
                         onClick={() => setVariety(v.value)}
                         aria-pressed={on}
-                        className={`relative flex min-h-28 flex-col items-center justify-end gap-1 overflow-hidden rounded-2xl border px-2 pb-2.5 pt-2 text-sm transition-all ${
-                          on ? 'scale-[1.02] font-semibold shadow-lg ring-2 ring-gold ring-offset-2 ring-offset-transparent' : 'border-white/70 shadow-sm hover:shadow-md'
+                        aria-label={v.label}
+                        title={v.label}
+                        className={`group relative h-20 w-20 shrink-0 rounded-full p-1 transition-all duration-200 sm:h-24 sm:w-24 ${
+                          on ? 'scale-105' : 'hover:scale-105'
                         }`}
                         style={{
-                          background: on ? th?.bg : th?.soft,
-                          color: on ? th?.text : th?.softText,
-                          borderColor: on ? th?.ring : undefined,
+                          // white bezel like a lens; gold + product colour ring when chosen
+                          background: 'linear-gradient(145deg, #ffffff 0%, #e9e4dc 100%)',
+                          boxShadow: on
+                            ? `0 0 0 3px ${th?.ring ?? '#d49c3d'}, 0 0 0 6px #d49c3d, 0 12px 24px -8px rgba(110,74,16,0.55)`
+                            : '0 6px 16px -6px rgba(60,40,10,0.45), inset 0 1px 0 #fff',
                         }}
                       >
-                        {/* glass sheen over the colour */}
-                        <span className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/35 to-transparent" />
-                        <ProductArt product={v.value} className={`relative h-14 w-full ${on ? '' : 'opacity-90'}`} />
-                        <span className="relative leading-tight">{v.label}</span>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={PRODUCT_IMG[v.value]}
+                          alt=""
+                          className={`h-full w-full rounded-full object-cover transition ${on ? '' : 'saturate-[0.85] group-hover:saturate-100'}`}
+                        />
+                        {/* glass sheen */}
+                        <span className="pointer-events-none absolute inset-1 rounded-full bg-gradient-to-b from-white/35 via-transparent to-transparent" />
+                        {/* name: only on hover / keyboard focus */}
+                        <span className="pointer-events-none absolute inset-x-0 bottom-2 mx-auto w-max max-w-[110%] rounded-full border border-white/70 bg-white/80 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink opacity-0 shadow-sm backdrop-blur transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
+                          {v.label}
+                        </span>
                         {on && (
-                          <span className="absolute right-2 top-2 grid h-5 w-5 place-items-center rounded-full bg-white/90 text-[11px] font-bold text-ink shadow">
+                          <span className="absolute -right-0.5 -top-0.5 grid h-6 w-6 place-items-center rounded-full bg-gold text-xs font-bold text-ink shadow ring-2 ring-white">
                             ✓
                           </span>
                         )}
@@ -929,6 +949,9 @@ export default function FieldIntakePage() {
                     );
                   })}
                 </div>
+                <p className="mt-2 text-center text-sm font-semibold text-ink">
+                  {VARIETIES.find((v) => v.value === variety)?.label}
+                </p>
               </div>
             )}
           </div>

@@ -28,6 +28,12 @@ MOISTURE_LIMITS = {
 }
 CHECK_EVERY_DAYS = 14
 ADJUST_REASONS = ("DRYING_LOSS", "SPILLAGE", "DAMAGE", "PEST", "CORRECTION", "OTHER")
+DESTINATIONS = {
+    "WET_MILL": "Wet mill", "DRY_MILL": "Dry mill", "ROASTERY": "Roastery",
+    "EXPORT": "Export", "SALE": "Local sale", "REDRY": "Re-drying", "HOLD": "Hold in store",
+}
+# Usual next step when nothing is planned yet (shown as a suggestion, never stored automatically)
+SUGGESTED_NEXT = {"RED_CHERRY": "WET_MILL", "DRY_CHERRY": "DRY_MILL", "PARCHMENT": "DRY_MILL", "GREEN_BEANS": "ROASTERY"}
 
 
 def moisture_flag(product: str, m) -> Optional[str]:
@@ -88,6 +94,7 @@ BATCH_SQL = """
     SELECT b.id, b.code, b.kind, b.product, b.kg, b.status, b.created_at, b.bag_count, b.bag_type,
            b.moisture_pct AS arrival_moisture_pct, b.last_moisture_pct, b.last_checked_at,
            p.id AS position_id, p.code AS position, l.name AS location, c.code AS consignment_code,
+           b.next_destination, b.planned_for, nl.name AS next_location,
            (SELECT COUNT(*) FROM stock_batch_sources s WHERE s.batch_id = b.id) AS deliveries,
            (SELECT COUNT(DISTINCT il.supplier_id) FROM stock_batch_sources s JOIN intake_lots il ON il.id = s.intake_lot_id
              WHERE s.batch_id = b.id) AS farmers
@@ -95,6 +102,7 @@ BATCH_SQL = """
     JOIN stock_locations l ON l.id = b.location_id
     LEFT JOIN store_positions p ON p.id = b.position_id
     LEFT JOIN consignments c ON c.id = b.consignment_id
+    LEFT JOIN stock_locations nl ON nl.id = b.next_location_id
 """
 
 
@@ -114,6 +122,10 @@ def batch_json(r) -> dict:
         "position_id": str(r["position_id"]) if r["position_id"] else None, "position": r["position"],
         "location": r["location"], "consignment_code": r["consignment_code"],
         "deliveries": r["deliveries"], "farmers": r["farmers"],
+        "next_destination": r["next_destination"],
+        "next_location": r["next_location"],
+        "planned_for": r["planned_for"].isoformat() if r["planned_for"] else None,
+        "suggested_next": SUGGESTED_NEXT.get(r["product"]),
     }
 
 
@@ -192,7 +204,28 @@ async def batch_detail(code: str, db: AsyncSession = Depends(get_db_session)):
         FROM stock_batch_sources src JOIN intake_lots l ON l.id = src.intake_lot_id JOIN suppliers s ON s.id = l.supplier_id
         WHERE src.batch_id = :b ORDER BY src.kg DESC
     """), {"b": r["id"]})).mappings().all()
+    journey = (await db.execute(text("""
+        SELECT c.code, c.dispatched_at, c.received_at, c.vehicle_no, c.driver_name, f.name AS from_name,
+               (SELECT MIN(il.intake_timestamp) FROM stock_batch_sources s JOIN intake_lots il ON il.id = s.intake_lot_id WHERE s.batch_id = b.id) AS first_intake,
+               (SELECT MAX(il.intake_timestamp) FROM stock_batch_sources s JOIN intake_lots il ON il.id = s.intake_lot_id WHERE s.batch_id = b.id) AS last_intake,
+               (SELECT array_agg(DISTINCT sp.district) FROM stock_batch_sources s JOIN intake_lots il ON il.id = s.intake_lot_id
+                  JOIN suppliers sp ON sp.id = il.supplier_id WHERE s.batch_id = b.id) AS districts,
+               (SELECT MAX(m.at) FROM stock_movements m WHERE m.batch_id = b.id AND m.kind = 'PUT_AWAY') AS placed_at
+        FROM stock_batches b
+        LEFT JOIN consignments c ON c.id = b.consignment_id
+        LEFT JOIN stock_locations f ON f.id = c.from_location_id
+        WHERE b.id = :b
+    """), {"b": r["id"]})).mappings().first()
+    iso = lambda v: v.isoformat() if v else None
     return {
+        "journey": {
+            "first_intake": iso(journey["first_intake"]), "last_intake": iso(journey["last_intake"]),
+            "districts": [d for d in (journey["districts"] or []) if d],
+            "collection_point": journey["from_name"], "consignment": journey["code"],
+            "dispatched_at": iso(journey["dispatched_at"]), "received_at": iso(journey["received_at"]),
+            "vehicle_no": journey["vehicle_no"], "driver_name": journey["driver_name"],
+            "placed_at": iso(journey["placed_at"]),
+        },
         "batch": batch_json(r),
         "movements": [{**dict(m), "kg_change": float(m["kg_change"]), "kg_after": float(m["kg_after"]),
                        "moisture_pct": float(m["moisture_pct"]) if m["moisture_pct"] is not None else None,
@@ -269,6 +302,107 @@ async def save_layout(body: LayoutIn, db: AsyncSession = Depends(get_db_session)
                          {"r": c.row, "c": c.col, "id": c.id})
     await db.commit()
     return {"status": "saved"}
+
+
+# ------------------------------------------------------------------ flow
+
+@router.get("/flow")
+async def flow(location_id: Optional[UUID] = None,
+               origin: Literal["district", "collection", "farmer"] = "district",
+               db: AsyncSession = Depends(get_db_session)):
+    """Where the coffee in this store came from, where it sits and where it is going next.
+
+    Source kg are scaled to each batch's current weight, so the two halves of the flow balance.
+    """
+    loc = await default_store(db, location_id)
+    rows = (await db.execute(text("""
+        SELECT b.code, b.product, b.kg AS batch_kg, b.next_destination, nl.name AS next_location,
+               COALESCE(p.code, '') AS position, src.kg AS src_kg,
+               SUM(src.kg) OVER (PARTITION BY b.id) AS src_total,
+               sp.district, sp.full_name, COALESCE(f.name, 'Unknown') AS collection_point
+        FROM stock_batches b
+        JOIN stock_batch_sources src ON src.batch_id = b.id
+        JOIN intake_lots il ON il.id = src.intake_lot_id
+        JOIN suppliers sp ON sp.id = il.supplier_id
+        LEFT JOIN store_positions p ON p.id = b.position_id
+        LEFT JOIN consignments c ON c.id = b.consignment_id
+        LEFT JOIN stock_locations f ON f.id = c.from_location_id
+        LEFT JOIN stock_locations nl ON nl.id = b.next_location_id
+        WHERE b.location_id = :l AND b.status = 'IN_STOCK' AND b.kg > 0
+    """), {"l": loc})).mappings().all()
+
+    def origin_of(r):
+        return r["district"] if origin == "district" else r["collection_point"] if origin == "collection" else r["full_name"]
+
+    # farmer view: keep the 8 biggest, fold the rest into "Other farmers"
+    keep = None
+    if origin == "farmer":
+        tot = {}
+        for r in rows:
+            tot[r["full_name"]] = tot.get(r["full_name"], 0) + float(r["src_kg"] / r["src_total"] * r["batch_kg"])
+        keep = set(sorted(tot, key=tot.get, reverse=True)[:8])
+
+    left, right = {}, {}
+    batches = {}
+    for r in rows:
+        share = float(r["src_kg"] / r["src_total"] * r["batch_kg"]) if r["src_total"] else 0.0
+        o = origin_of(r)
+        if keep is not None and o not in keep:
+            o = "Other farmers"
+        mid = r["position"] or "Not placed"
+        k = (o, mid, r["product"])
+        x = left.setdefault(k, {"kg": 0.0, "batches": set()})
+        x["kg"] += share
+        x["batches"].add(r["code"])
+        if r["code"] not in batches:
+            dest = DESTINATIONS.get(r["next_destination"], "Not planned") if r["next_destination"] else "Not planned"
+            if r["next_destination"] and r["next_location"] and r["next_location"].lower() != dest.lower():
+                dest = f"{dest} · {r['next_location']}"
+            batches[r["code"]] = (mid, dest, r["product"], float(r["batch_kg"]))
+    for code, (mid, dest, product, kg) in batches.items():
+        x = right.setdefault((mid, dest, product), {"kg": 0.0, "batches": set()})
+        x["kg"] += kg
+        x["batches"].add(code)
+
+    def links(d):
+        return [{"source": a, "target": b, "product": p, "kg": round(v["kg"], 3), "batches": sorted(v["batches"])}
+                for (a, b, p), v in d.items() if v["kg"] > 0]
+
+    return {"origin": origin, "location_id": str(loc), "in_links": links(left), "out_links": links(right),
+            "total_kg": round(sum(b[3] for b in batches.values()), 3)}
+
+
+class PlanIn(BaseModel):
+    client_ref: str = Field(..., min_length=8, max_length=80)
+    destination: Optional[Literal["WET_MILL", "DRY_MILL", "ROASTERY", "EXPORT", "SALE", "REDRY", "HOLD"]] = None
+    location_id: Optional[UUID] = None
+    planned_for: Optional[datetime] = None
+    note: Optional[str] = Field(default=None, max_length=300)
+    recorded_by: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.post("/batches/{code}/plan")
+async def plan_next(code: str, body: PlanIn, db: AsyncSession = Depends(get_db_session)):
+    """Set (or clear, with destination null) where this batch goes next."""
+    if await already(db, body.client_ref):
+        return {"status": "already recorded"}
+    b = await lock_batch(db, code)
+    if b["status"] != "IN_STOCK":
+        raise HTTPException(status_code=409, detail="This batch is no longer in stock.")
+    if body.location_id is not None:
+        ok = (await db.execute(text("SELECT 1 FROM stock_locations WHERE id = :l AND active"), {"l": body.location_id})).scalar()
+        if not ok:
+            raise HTTPException(status_code=422, detail="Choose an active place.")
+    day = body.planned_for.date() if body.planned_for else None
+    await db.execute(text("""
+        UPDATE stock_batches SET next_destination = :d, next_location_id = :l, planned_for = :p WHERE id = :id
+    """), {"d": body.destination, "l": body.location_id if body.destination else None, "p": day if body.destination else None, "id": b["id"]})
+    what = DESTINATIONS.get(body.destination, "nothing planned") if body.destination else "plan cleared"
+    await log(db, batch_id=b["id"], kind="PLAN", kg_after=b["kg"],
+              note=f"Next: {what}{f' on {day.isoformat()}' if day else ''}{f' · {body.note}' if body.note else ''}",
+              by=body.recorded_by, cref=body.client_ref)
+    await db.commit()
+    return {"status": "planned", "next_destination": body.destination}
 
 
 # --------------------------------------------------------------- actions

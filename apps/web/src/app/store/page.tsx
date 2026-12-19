@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import FloorMap, { Cell, MapPosition } from '@/components/store/FloorMap';
+import FlowMap, { FlowData } from '@/components/store/FlowMap';
 import { printBatchLabels } from '@/lib/storeLabel';
 
 const PRODUCT_IMG: Record<string, string> = {
@@ -34,10 +35,26 @@ interface Batch {
   position_id: string | null;
   position: string | null;
   consignment_code: string | null;
+  location?: string;
   deliveries: number;
   farmers: number;
+  next_destination: string | null;
+  next_location: string | null;
+  planned_for: string | null;
+  suggested_next: string | null;
 }
 type Position = MapPosition;
+
+const DESTS: { value: string; label: string; icon: string }[] = [
+  { value: 'WET_MILL', label: 'Wet mill', icon: '💧' },
+  { value: 'DRY_MILL', label: 'Dry mill', icon: '⚙' },
+  { value: 'ROASTERY', label: 'Roastery', icon: '🔥' },
+  { value: 'EXPORT', label: 'Export', icon: '🚢' },
+  { value: 'SALE', label: 'Local sale', icon: '🛒' },
+  { value: 'REDRY', label: 'Re-drying', icon: '☀' },
+  { value: 'HOLD', label: 'Hold in store', icon: '⏸' },
+];
+const destLabel = (d: string | null) => DESTS.find((x) => x.value === d)?.label ?? 'Not planned';
 interface Overview {
   location_id: string;
   stores: { id: string; name: string }[];
@@ -61,7 +78,20 @@ interface Movement {
   from_position: string | null;
   to_position: string | null;
 }
+interface Journey {
+  first_intake: string | null;
+  last_intake: string | null;
+  districts: string[];
+  collection_point: string | null;
+  consignment: string | null;
+  dispatched_at: string | null;
+  received_at: string | null;
+  vehicle_no: string | null;
+  driver_name: string | null;
+  placed_at: string | null;
+}
 interface Detail {
+  journey: Journey;
   batch: Batch;
   movements: Movement[];
   sources: { master_lot_code: string; kg: number; full_name: string; supplier_code: string; district: string; assigned_grade: string }[];
@@ -86,6 +116,7 @@ const REASONS: { value: string; label: string }[] = [
 const MOVE_LABEL: Record<string, string> = {
   RECEIPT: 'Received',
   PUT_AWAY: 'Placed',
+  PLAN: 'Next step planned',
   MOISTURE_CHECK: 'Moisture check',
   ADJUSTMENT: 'Adjusted',
   STOCK_COUNT: 'Stock count',
@@ -152,6 +183,52 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
   );
 }
 
+const day = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Asia/Kathmandu', day: 'numeric', month: 'short' }) : '';
+
+/** Where this batch came from, where it is and where it goes next, as one strip. */
+function JourneyStrip({ d }: { d: Detail }) {
+  const j = d.journey;
+  const b = d.batch;
+  const steps = [
+    {
+      icon: '👩‍🌾',
+      title: `${plural(b.farmers, 'farmer', 'farmers')}`,
+      sub: `${j.districts.join(', ') || '–'}${j.first_intake ? ` · ${day(j.first_intake)}${j.last_intake && day(j.last_intake) !== day(j.first_intake) ? `–${day(j.last_intake)}` : ''}` : ''}`,
+    },
+    { icon: '⚖', title: j.collection_point ?? 'Collection point', sub: `${plural(b.deliveries, 'delivery', 'deliveries')} weighed` },
+    {
+      icon: '🚚',
+      title: j.consignment ?? 'Transfer',
+      sub: `${j.dispatched_at ? `sent ${day(j.dispatched_at)}` : ''}${j.vehicle_no ? ` · ${j.vehicle_no}` : ''}`,
+    },
+    { icon: '📍', title: b.position ? `${b.location} · ${b.position}` : `${b.location} (not placed)`, sub: j.received_at ? `since ${day(j.received_at)}` : '', now: true },
+    {
+      icon: DESTS.find((x) => x.value === b.next_destination)?.icon ?? '…',
+      title: b.next_destination ? `${destLabel(b.next_destination)}${b.next_location && b.next_location !== destLabel(b.next_destination) ? ` · ${b.next_location}` : ''}` : 'Next: not planned',
+      sub: b.next_destination ? (b.planned_for ? `planned ${day(b.planned_for)}` : 'planned') : b.suggested_next ? `usually ${destLabel(b.suggested_next).toLowerCase()}` : '',
+      future: true,
+    },
+  ];
+  return (
+    <ol className="grid gap-2 sm:grid-cols-5">
+      {steps.map((st, i) => (
+        <li
+          key={i}
+          className={`relative rounded-xl px-3 py-2 text-xs ${
+            st.now ? 'glass-night text-night-text' : st.future ? 'border border-dashed border-gold/60 bg-white/60 text-ink' : 'glass text-ink'
+          }`}
+        >
+          <div className={`text-base ${st.now ? 'text-gold-bright' : ''}`}>{st.icon}</div>
+          <div className={`mt-0.5 font-semibold ${st.now ? 'text-gold-bright' : ''}`}>{st.title}</div>
+          <div className={st.now ? 'text-night-muted' : 'text-muted'}>{st.sub}</div>
+          {i < steps.length - 1 && <span className="absolute -right-2 top-1/2 hidden -translate-y-1/2 text-gold sm:block">›</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 // Moisture limits per product, filled from the API (overview.limits)
 let LIMITS: Record<string, [number, number]> = {};
 
@@ -159,7 +236,11 @@ let LIMITS: Record<string, [number, number]> = {};
 
 function BatchPanel({ code, positions, onDone }: { code: string; positions: Position[]; onDone: (msg: string) => void }) {
   const [d, setD] = useState<Detail | null>(null);
-  const [action, setAction] = useState<'place' | 'moisture' | 'adjust'>('place');
+  const [action, setAction] = useState<'place' | 'moisture' | 'adjust' | 'plan'>('place');
+  const [dest, setDest] = useState<string | null>(null);
+  const [destLoc, setDestLoc] = useState('');
+  const [planDay, setPlanDay] = useState('');
+  const [places, setPlaces] = useState<{ id: string; name: string; kind: string; active: boolean }[]>([]);
   const [pos, setPos] = useState('');
   const [bags, setBags] = useState('');
   const [bagType, setBagType] = useState('Jute');
@@ -177,7 +258,12 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
     setPos(x.batch.position_id ?? positions.find((p) => p.active)?.id ?? '');
     setBags(x.batch.bag_count != null ? String(x.batch.bag_count) : '');
     setBagType(x.batch.bag_type ?? 'Jute');
+    setDest(x.batch.next_destination ?? x.batch.suggested_next);
+    setPlanDay(x.batch.planned_for ?? '');
   }, [code, positions]);
+  useEffect(() => {
+    if (action === 'plan' && !places.length) api<typeof places>('/api/procurement/locations').then(setPlaces).catch(() => {});
+  }, [action, places.length]);
   useEffect(() => {
     load().catch((e) => setErr(e.message));
   }, [load]);
@@ -206,7 +292,9 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
   const amt = parseFloat(delta) || 0;
 
   return (
-    <div className="grid gap-4 border-t border-gold/30 bg-gold-soft/25 px-4 py-4 lg:grid-cols-[1fr_1fr]">
+    <div className="space-y-4 border-t border-gold/30 bg-gold-soft/25 px-4 py-4">
+      <JourneyStrip d={d} />
+    <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2">
           <Chip on={action === 'place'} onClick={() => setAction('place')}>
@@ -219,6 +307,9 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
           )}
           <Chip on={action === 'adjust'} onClick={() => setAction('adjust')}>
             Adjust weight
+          </Chip>
+          <Chip on={action === 'plan'} onClick={() => setAction('plan')}>
+            Plan next step
           </Chip>
           <button
             type="button"
@@ -349,6 +440,70 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
             </button>
           </div>
         )}
+        {action === 'plan' && (
+          <div className="space-y-3 rounded-xl border border-line bg-paper p-3">
+            <div className="text-sm text-muted">Where does this batch go next?</div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {DESTS.map((x) => (
+                <button
+                  key={x.value}
+                  type="button"
+                  onClick={() => setDest(x.value)}
+                  aria-pressed={dest === x.value}
+                  className={`min-h-11 rounded-xl border px-2 text-sm ${dest === x.value ? 'border-gold bg-gold-soft font-semibold text-ink' : 'border-line bg-white/70 text-ink'}`}
+                >
+                  {x.icon} {x.label}
+                  {b.suggested_next === x.value && dest !== x.value && <span className="block text-[10px] text-muted">usual</span>}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-sm text-muted">
+                Place (optional)
+                <select value={destLoc} onChange={(e) => setDestLoc(e.target.value)} className={`${field} mt-1`}>
+                  <option value="">–</option>
+                  {places
+                    .filter((p) => p.active && p.kind !== 'COLLECTION_POINT')
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="block text-sm text-muted">
+                When (optional)
+                <input type="date" value={planDay} onChange={(e) => setPlanDay(e.target.value)} className={`${field} mt-1`} />
+              </label>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={busy || !dest}
+                onClick={() =>
+                  run(
+                    `/api/procurement/store/batches/${b.code}/plan`,
+                    { destination: dest, location_id: destLoc || null, planned_for: planDay ? `${planDay}T12:00:00+05:45` : null, note: note || null },
+                    `${b.code}: next step ${destLabel(dest)}.`,
+                  )
+                }
+                className="gold-fill min-h-11 flex-1 rounded-xl font-semibold disabled:opacity-50"
+              >
+                Save plan
+              </button>
+              {b.next_destination && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => run(`/api/procurement/store/batches/${b.code}/plan`, { destination: null }, `${b.code}: plan cleared.`)}
+                  className="min-h-11 rounded-xl border border-line bg-white/70 px-3 text-sm text-muted"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {err && <p className="rounded-lg bg-cherry-soft px-3 py-2 text-sm text-cherry">{err}</p>}
 
         <div className="rounded-xl border border-line bg-paper p-3">
@@ -399,6 +554,7 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
           ))}
         </ol>
       </div>
+    </div>
     </div>
   );
 }
@@ -517,6 +673,22 @@ export default function CentralStorePage() {
   const [editMap, setEditMap] = useState(false);
   const [layout, setLayout] = useState<Cell[] | null>(null);
   const [mapPos, setMapPos] = useState<Position | null>(null);
+  const [floorView, setFloorView] = useState<'floor' | 'flow'>('floor');
+  const [origin, setOrigin] = useState<'district' | 'collection' | 'farmer'>('district');
+  const [flow, setFlow] = useState<FlowData | null>(null);
+  useEffect(() => {
+    if (floorView !== 'flow') return;
+    api<FlowData>(`/api/procurement/store/flow?origin=${origin}${storeId ? `&location_id=${storeId}` : ''}`)
+      .then(setFlow)
+      .catch((e) => setError(e.message));
+  }, [floorView, origin, storeId, o]);
+  function openBatchRow(c: string) {
+    setMapPos(null);
+    setProduct(null);
+    setView('all');
+    setOpen(c);
+    setTimeout(() => document.getElementById(`batch-${c}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+  }
 
   const load = useCallback(async () => {
     try {
@@ -673,7 +845,40 @@ export default function CentralStorePage() {
           {/* Store floor */}
           <section className="glass mt-5 rounded-2xl p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-display text-xl text-ink">Store floor</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="mr-1 font-display text-xl text-ink">{floorView === 'floor' ? 'Store floor' : 'Coffee flow'}</h2>
+                <div className="flex overflow-hidden rounded-lg border border-line">
+                  {(['floor', 'flow'] as const).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => {
+                        setFloorView(v);
+                        setEditMap(false);
+                      }}
+                      className={`min-h-9 px-3 text-sm ${floorView === v ? 'bg-roast text-cream' : 'bg-white/70 text-ink'}`}
+                    >
+                      {v === 'floor' ? 'Floor' : 'Flow'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {floorView === 'flow' ? (
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-muted">From:</span>
+                  {(
+                    [
+                      ['district', 'District'],
+                      ['collection', 'Collection point'],
+                      ['farmer', 'Farmer'],
+                    ] as const
+                  ).map(([k, l]) => (
+                    <Chip key={k} on={origin === k} onClick={() => setOrigin(k)}>
+                      {l}
+                    </Chip>
+                  ))}
+                </div>
+              ) : (
               <div className="flex flex-wrap items-center gap-2">
                 {mapPos && !editMap && (
                   <button type="button" onClick={() => setMapPos(null)} className="text-sm text-gold-deep underline">
@@ -703,7 +908,17 @@ export default function CentralStorePage() {
                   </button>
                 )}
               </div>
+              )}
             </div>
+            {floorView === 'flow' ? (
+              <div className="mt-3">
+                {flow ? (
+                  <FlowMap data={flow} originLabel={origin === 'district' ? 'District' : origin === 'collection' ? 'Collection point' : 'Farmer'} onPickBatch={openBatchRow} />
+                ) : (
+                  <p className="py-8 text-center text-sm text-muted">Loading…</p>
+                )}
+              </div>
+            ) : (
             <div className="mt-3">
               <FloorMap
                 positions={o.positions}
@@ -714,7 +929,8 @@ export default function CentralStorePage() {
                 onLayoutChange={setLayout}
               />
             </div>
-            {editMap && (
+            )}
+            {editMap && floorView === 'floor' && (
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gold/25 pt-3">
                 <input value={newPos.code} onChange={(e) => setNewPos({ ...newPos, code: e.target.value.slice(0, 24) })} placeholder="New position, e.g. A-3" className="h-10 w-40 rounded-lg border border-white/80 bg-white/80 px-2" />
                 <input value={newPos.label} onChange={(e) => setNewPos({ ...newPos, label: e.target.value.slice(0, 80) })} placeholder="Label (optional)" className="h-10 flex-1 rounded-lg border border-white/80 bg-white/80 px-2" />
@@ -747,7 +963,7 @@ export default function CentralStorePage() {
               ))}
             </div>
             <div className="mt-3 overflow-x-auto">
-              <table className="w-full min-w-[820px] text-sm">
+              <table className="w-full min-w-[900px] text-sm">
                 <thead className="text-left text-xs text-muted">
                   <tr>
                     <th className="py-2 pr-3 font-normal">Batch</th>
@@ -757,6 +973,7 @@ export default function CentralStorePage() {
                     <th className="py-2 pr-3 font-normal">Moisture</th>
                     <th className="py-2 pr-3 font-normal">In store</th>
                     <th className="py-2 pr-3 font-normal">From</th>
+                    <th className="py-2 pr-3 font-normal">Next</th>
                     <th className="py-2 font-normal" />
                   </tr>
                 </thead>
@@ -765,7 +982,7 @@ export default function CentralStorePage() {
                     const checked = daysSince(b.last_checked_at);
                     return (
                       <Fragment key={b.id}>
-                        <tr className={`border-t border-line align-top ${open === b.code ? 'bg-gold-soft/25' : ''}`}>
+                        <tr id={`batch-${b.code}`} className={`border-t border-line align-top ${open === b.code ? 'bg-gold-soft/25' : ''}`}>
                           <td className="py-2 pr-3">
                             {b.code}
                             <div className="text-xs">
@@ -800,6 +1017,16 @@ export default function CentralStorePage() {
                               {b.consignment_code ? ` · ${b.consignment_code}` : ''}
                             </div>
                           </td>
+                          <td className="py-2 pr-3">
+                            {b.next_destination ? (
+                              <span className={b.next_destination === 'REDRY' ? 'text-cherry' : 'text-ink'}>
+                                {DESTS.find((x) => x.value === b.next_destination)?.icon} {destLabel(b.next_destination)}
+                              </span>
+                            ) : (
+                              <span className="text-muted">not planned</span>
+                            )}
+                            <div className="text-xs text-muted">{b.planned_for ? day(b.planned_for) : ''}</div>
+                          </td>
                           <td className="py-2 text-right">
                             <button type="button" onClick={() => setOpen(open === b.code ? null : b.code)} className="min-h-9 rounded-lg border border-line px-3 text-xs text-ink">
                               {open === b.code ? 'Close' : 'Open'}
@@ -808,7 +1035,7 @@ export default function CentralStorePage() {
                         </tr>
                         {open === b.code && (
                           <tr>
-                            <td colSpan={8} className="p-0">
+                            <td colSpan={9} className="p-0">
                               <BatchPanel code={b.code} positions={o.positions} onDone={(m) => { setFlash(m); load(); }} />
                             </td>
                           </tr>
@@ -818,7 +1045,7 @@ export default function CentralStorePage() {
                   })}
                   {rows.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-muted">
+                      <td colSpan={9} className="py-8 text-center text-muted">
                         {o.batches.length ? 'Nothing matches this filter.' : 'The store is empty: stock appears when a truck is received.'}
                       </td>
                     </tr>

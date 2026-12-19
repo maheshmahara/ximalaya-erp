@@ -26,6 +26,8 @@ interface Batch {
   position: string | null;
   deliveries: number;
   farmers: number;
+  next_destination?: string | null;
+  suggested_next?: string | null;
 }
 interface Overview {
   location_id: string;
@@ -35,7 +37,16 @@ interface Overview {
   batches: Batch[];
   limits: Record<string, [number, number]>;
 }
-type Screen = 'find' | 'batch' | 'place' | 'moisture' | 'adjust';
+type Screen = 'find' | 'batch' | 'place' | 'moisture' | 'adjust' | 'plan';
+const DESTS = [
+  { value: 'WET_MILL', label: '💧 Wet mill' },
+  { value: 'DRY_MILL', label: '⚙ Dry mill' },
+  { value: 'ROASTERY', label: '🔥 Roastery' },
+  { value: 'EXPORT', label: '🚢 Export' },
+  { value: 'SALE', label: '🛒 Local sale' },
+  { value: 'REDRY', label: '☀ Re-drying' },
+  { value: 'HOLD', label: '⏸ Hold in store' },
+];
 
 /* -------------------------------------------------------------- helpers */
 
@@ -209,6 +220,7 @@ export default function StoreTabletPage() {
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('DRYING_LOSS');
   const [note, setNote] = useState('');
+  const [dest, setDest] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -272,6 +284,7 @@ export default function StoreTabletPage() {
     setAmount('');
     setReason('DRYING_LOSS');
     setNote('');
+    setDest(b.next_destination ?? b.suggested_next ?? null);
     setScreen(s);
   }
 
@@ -405,6 +418,9 @@ export default function StoreTabletPage() {
                   <Big tone="glass" onClick={() => printBatchLabels(b)}>
                     🏷 Print labels
                   </Big>
+                  <Big tone="glass" className="col-span-2" onClick={() => startAction('plan')}>
+                    ➜ Next step: {DESTS.find((d) => d.value === b.next_destination)?.label ?? 'not planned'}
+                  </Big>
                 </div>
                 <Big tone="glass" className="w-full" onClick={() => { setScreen('find'); setCode(null); }}>
                   ← Another batch
@@ -513,6 +529,30 @@ export default function StoreTabletPage() {
                     onClick={() => post(`/api/procurement/store/batches/${b.code}/moisture`, { readings }, `Moisture ${avg?.toFixed(1)}% saved for ${b.code}.`)}
                   >
                     {busy ? 'Saving…' : 'Save check'}
+                  </Big>
+                </div>
+              </div>
+            )}
+
+            {screen === 'plan' && (
+              <div className="space-y-4">
+                <div className="glass rounded-2xl p-4">
+                  <div className="text-sm text-muted">Where does this batch go next?</div>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    {DESTS.map((d) => (
+                      <Pill key={d.value} on={dest === d.value} onClick={() => setDest(d.value)}>
+                        {d.label}
+                        {b.suggested_next === d.value && dest !== d.value ? ' · usual' : ''}
+                      </Pill>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-[1fr_2fr] gap-3">
+                  <Big tone="glass" onClick={() => setScreen('batch')}>
+                    Back
+                  </Big>
+                  <Big disabled={!dest || busy} onClick={() => post(`/api/procurement/store/batches/${b.code}/plan`, { destination: dest }, `${b.code}: next step saved.`)}>
+                    {busy ? 'Saving…' : 'Save next step'}
                   </Big>
                 </div>
               </div>

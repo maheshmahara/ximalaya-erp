@@ -12,8 +12,10 @@ class SupplierResponse(BaseModel):
     supplier_type: str
     district: str
     altitude_masl: int
-    payment_method_pref: str
-    name_on_bag_consent: bool
+    payment_method_pref: Optional[str] = None
+    name_on_bag_consent: Optional[bool] = None
+    advance_outstanding: Optional[float] = None  # for the tablet: offer to deduct at intake
+    balance_due: Optional[float] = None
 
 class SupplierCreateRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=128)
@@ -40,6 +42,13 @@ class PlotResponse(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
 
+class IntakePayment(BaseModel):
+    # How this delivery is settled at the field. LATER = owed, paid from the Farmer payments page.
+    method: str = Field(..., pattern="^(CASH|ESEWA|KHALTI|BANK|LATER)$")
+    reference: Optional[str] = Field(default=None, max_length=64)  # eSewa / Khalti / bank transaction id
+    advance_deduction_npr: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
+
+
 class IntakeCreateRequest(BaseModel):
     idempotency_key: str = Field(..., min_length=8, max_length=64)
     supplier_id: UUID
@@ -58,6 +67,7 @@ class IntakeCreateRequest(BaseModel):
     agreed_rate_npr: Optional[Decimal] = Field(default=None, max_digits=14, decimal_places=2, gt=0, le=100000)
     # M1 meter moisture readings (%), required for dry cherry, parchment and green bean
     moisture_readings: Optional[List[Decimal]] = Field(default=None, max_length=20)
+    payment: Optional[IntakePayment] = None
 
 class IntakeRecordResponse(BaseModel):
     id: UUID
@@ -70,6 +80,9 @@ class IntakeRecordResponse(BaseModel):
     total_payout_npr: Decimal
     status: str
     qr_tag_content: str
+    advance_deducted_npr: Optional[Decimal] = None
+    paid_npr: Optional[Decimal] = None
+    balance_due_npr: Optional[Decimal] = None
 
 class QCInspectionSubmission(BaseModel):
     moisture_pct: Decimal = Field(..., max_digits=4, decimal_places=2, ge=8.0, le=25.0)

@@ -41,7 +41,25 @@ interface Supplier {
   phone_number: string;
   supplier_type: string;
   district: string;
+  payment_method_pref?: string | null;
+  advance_outstanding?: number | null;
 }
+
+type PayMethod = 'CASH' | 'ESEWA' | 'KHALTI' | 'BANK' | 'LATER';
+const PAY_METHODS: { value: PayMethod; label: string }[] = [
+  { value: 'CASH', label: 'Cash now' },
+  { value: 'ESEWA', label: 'eSewa' },
+  { value: 'KHALTI', label: 'Khalti' },
+  { value: 'BANK', label: 'Bank' },
+  { value: 'LATER', label: 'Pay later' },
+];
+const PAY_DONE: Record<PayMethod, string> = {
+  CASH: 'Paid cash',
+  ESEWA: 'Paid by eSewa',
+  KHALTI: 'Paid by Khalti',
+  BANK: 'Paid by bank',
+  LATER: 'Owed',
+};
 
 interface Plot {
   id: string;
@@ -476,6 +494,9 @@ export default function FieldIntakePage() {
   const [rateInput, setRateInput] = useState(''); // agreed rate रु/kg, typed at the field
   const [rateHint, setRateHint] = useState<string | null>(null);
   const agreedRate = parseFloat(rateInput) || 0;
+  const [payMethod, setPayMethod] = useState<PayMethod>('CASH');
+  const [payRef, setPayRef] = useState('');
+  const [advInput, setAdvInput] = useState('');
   const [signature, setSignature] = useState<string | null>(null);
   const [saved, setSaved] = useState<IntakeRecord | null>(null);
 
@@ -502,6 +523,13 @@ export default function FieldIntakePage() {
   }
   // Grade is a quality record; the farmer is paid the rate agreed at the field.
   const payout = r(net * agreedRate, 2);
+  // Advance still outstanding: server figure, less deductions on this tablet that have not uploaded yet
+  const pendingDeduct = records
+    .filter((x) => x.syncStatus === 'PENDING' && x.supplierId === farmer?.id)
+    .reduce((a, x) => a + (x.advanceDeduction ?? 0), 0);
+  const advanceAvail = Math.max(0, r((farmer?.advance_outstanding ?? 0) - pendingDeduct, 2));
+  const advDeduct = Math.min(Math.max(0, parseFloat(advInput) || 0), advanceAvail, payout);
+  const handOver = r(payout - advDeduct, 2);
   const waiting = records.filter((x) => x.syncStatus === 'PENDING').length;
   const failed = records.filter((x) => x.syncStatus === 'FAILED').length;
 
@@ -558,6 +586,13 @@ export default function FieldIntakePage() {
               moisture_readings: item.moistureReadings?.length ? item.moistureReadings : null,
               base_rate_npr: r(item.baseRatePerKg, 2),
               agreed_rate_npr: r(item.ratePerKg ?? item.baseRatePerKg, 2), // bargained at the field: this is what is paid
+              payment: item.paymentMethod
+                ? {
+                    method: item.paymentMethod,
+                    reference: item.paymentRef || null,
+                    advance_deduction_npr: r(item.advanceDeduction ?? 0, 2),
+                  }
+                : null,
             }),
           });
         } catch {
@@ -581,8 +616,9 @@ export default function FieldIntakePage() {
     } finally {
       setSyncing(false);
       loadRecords();
+      loadSuppliers(); // refresh advance balances after deductions are booked
     }
-  }, [loadRecords]);
+  }, [loadRecords, loadSuppliers]);
 
   useEffect(() => {
     setOnline(navigator.onLine);
@@ -640,6 +676,10 @@ export default function FieldIntakePage() {
     const last = readCache<number | null>(rateKey(variety), null);
     const v = own ?? last;
     setRateInput(v ? String(v) : '');
+    const pref = (farmer?.payment_method_pref || 'CASH').toUpperCase();
+    setPayMethod((['CASH', 'ESEWA', 'KHALTI', 'BANK'].includes(pref) ? pref : 'CASH') as PayMethod);
+    setPayRef('');
+    setAdvInput('');
     setRateHint(own ? `Last agreed with ${farmer?.full_name.split(' ')[0]}: रु ${own}/kg` : last ? `Last rate used: रु ${last}/kg` : null);
   }, [farmer, variety]);
 
@@ -687,6 +727,10 @@ export default function FieldIntakePage() {
       ratePerKg: agreedRate,
       totalPayoutRs: payout,
       signaturePng: signature,
+      paymentMethod: payMethod,
+      paymentRef: payRef.trim() || undefined,
+      advanceDeduction: advDeduct,
+      handOverRs: handOver,
       syncStatus: 'PENDING',
     };
     await saveOfflineIntake(rec);
@@ -787,6 +831,16 @@ export default function FieldIntakePage() {
               <p className="mt-1 text-leaf">
                 {saved.farmerName} · {saved.netWeightKg} kg · {rs(saved.totalPayoutRs)}
               </p>
+              {saved.paymentMethod && (
+                <p className="mt-2 font-display text-xl text-ink">
+                  {saved.paymentMethod === 'LATER'
+                    ? `Owed to farmer: ${rs(saved.handOverRs ?? saved.totalPayoutRs)}`
+                    : `Hand over: ${rs(saved.handOverRs ?? saved.totalPayoutRs)} (${PAY_DONE[saved.paymentMethod].replace('Paid ', '')})`}
+                  {(saved.advanceDeduction ?? 0) > 0 && (
+                    <span className="block text-sm text-muted">{rs(saved.advanceDeduction!)} taken from the advance</span>
+                  )}
+                </p>
+              )}
               <p className="mt-2 text-sm text-ink/70">
                 {online
                   ? 'Uploading now. The lot code appears in the list below once the server accepts it.'
@@ -1191,8 +1245,79 @@ export default function FieldIntakePage() {
                 </span>
               </label>
               <div className="mt-4 flex items-baseline justify-between border-t border-gold/25 pt-4">
-                <span className="text-ink">Pay the farmer</span>
-                <span className="tabular font-display text-4xl text-gold-deep">{rs(payout)}</span>
+                <span className="text-ink">Delivery value</span>
+                <span className="tabular font-display text-2xl text-ink">{rs(payout)}</span>
+              </div>
+
+              {/* Payment: how this delivery is settled at the field */}
+              <div className="mt-4 rounded-2xl border border-gold/40 bg-white/70 p-4">
+                <div className="text-sm font-semibold text-ink">Payment</div>
+                <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5">
+                  {PAY_METHODS.map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      onClick={() => setPayMethod(m.value)}
+                      aria-pressed={payMethod === m.value}
+                      className={`min-h-11 rounded-xl border px-2 text-sm ${
+                        payMethod === m.value ? 'border-gold bg-gold-soft font-semibold text-ink shadow-sm' : 'border-gold/25 bg-white/60 text-ink'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                {(payMethod === 'ESEWA' || payMethod === 'KHALTI' || payMethod === 'BANK') && (
+                  <input
+                    value={payRef}
+                    onChange={(e) => setPayRef(e.target.value.slice(0, 64))}
+                    placeholder="Transaction ID (optional, can be added later)"
+                    className="mt-3 h-12 w-full rounded-xl border border-white/80 bg-white px-4 text-ink focus:border-gold focus:outline-none"
+                  />
+                )}
+
+                {advanceAvail > 0 && (
+                  <div className="mt-3 rounded-xl bg-honey-soft/70 p-3">
+                    <div className="flex items-baseline justify-between text-sm">
+                      <span className="text-ink">Advance outstanding</span>
+                      <span className="tabular font-semibold text-ink">{rs(advanceAvail)}</span>
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <span className="whitespace-nowrap text-sm text-muted">Deduct रु</span>
+                      <input
+                        inputMode="decimal"
+                        value={advInput}
+                        onChange={(e) => setAdvInput(e.target.value.replace(/[^0-9.]/g, ''))}
+                        placeholder="0"
+                        aria-label="Amount to deduct from the advance"
+                        className="tabular h-11 w-full min-w-0 rounded-xl border border-white/80 bg-white px-3 text-right text-ink focus:border-gold focus:outline-none"
+                      />
+                      <button type="button" onClick={() => setAdvInput('')} className="min-h-11 rounded-xl border border-gold/25 bg-white/70 px-3 text-sm text-ink">
+                        None
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdvInput(String(Math.min(advanceAvail, payout)))}
+                        className="min-h-11 rounded-xl border border-gold/25 bg-white/70 px-3 text-sm text-ink"
+                      >
+                        All
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <dl className="mt-3 space-y-1 text-sm">
+                  {advDeduct > 0 && (
+                    <div className="flex justify-between">
+                      <dt className="text-muted">From the advance</dt>
+                      <dd className="tabular text-ink">− {rs(advDeduct)}</dd>
+                    </div>
+                  )}
+                </dl>
+                <div className="mt-2 flex items-baseline justify-between border-t border-gold/25 pt-3">
+                  <span className="text-ink">{payMethod === 'LATER' ? 'Owed to the farmer' : 'Hand over now'}</span>
+                  <span className="tabular font-display text-4xl text-gold-deep">{rs(handOver)}</span>
+                </div>
               </div>
             </div>
             <SignatureField onChange={setSignature} />
@@ -1235,6 +1360,7 @@ export default function FieldIntakePage() {
                   <div className="tabular text-sm text-muted">
                     {x.netWeightKg} kg · {rs(x.serverPayoutRs ?? x.totalPayoutRs)}
                     {x.lotCode ? ` · ${x.lotCode}` : ''}
+                    {x.paymentMethod ? ` · ${PAY_DONE[x.paymentMethod]}` : ''}
                   </div>
                 </div>
                 <span

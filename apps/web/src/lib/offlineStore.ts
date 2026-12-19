@@ -15,6 +15,11 @@ export interface IntakeRecord {
   grade?: 'GRADE_A' | 'GRADE_B' | 'GRADE_C' | 'UNGRADED';
   ratePerKg?: number;
   signaturePng?: string | null;
+  // How it was settled at the field (LATER = owed, paid from the Farmer payments page)
+  paymentMethod?: 'CASH' | 'ESEWA' | 'KHALTI' | 'BANK' | 'LATER';
+  paymentRef?: string;
+  advanceDeduction?: number;
+  handOverRs?: number;
   // Filled in by the server after a successful upload
   lotCode?: string;
   serverGrade?: string;

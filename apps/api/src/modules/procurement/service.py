@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from apps.api.src.modules.procurement.schemas import IntakeCreateRequest, QCInspectionSubmission
 from apps.workers.tasks import send_intake_receipt_sms
+from apps.api.src.modules.procurement.payments import settle_at_intake, LOT_PAID_SQL
 
 # Moisture (M1 meter) and defect limits for the dry products.
 # Mirror of DRY_RULES in apps/web/src/lib/grading.ts: change both together.
@@ -25,10 +26,13 @@ class ProcurementEngine:
 
     async def _existing_intake(self, client_ref: str):
         """Return the stored intake for this device record, if it was already synced."""
-        row = (await self.db.execute(text("""
+        row = (await self.db.execute(text(f"""
             SELECT l.id, l.master_lot_code, s.supplier_code, s.full_name AS farmer_name,
-                   l.net_weight_kg, l.assigned_grade, l.rate_per_kg_npr, l.total_payout_npr, l.status
+                   l.net_weight_kg, l.assigned_grade, l.rate_per_kg_npr, l.total_payout_npr, l.status,
+                   COALESCE(p.paid, 0) AS paid_total,
+                   l.total_payout_npr - COALESCE(p.paid, 0) AS balance_due_npr
             FROM intake_lots l JOIN suppliers s ON s.id = l.supplier_id
+            LEFT JOIN ({LOT_PAID_SQL}) p ON p.intake_lot_id = l.id
             WHERE l.client_ref = :ref
         """), {"ref": client_ref})).mappings().first()
         if not row:
@@ -140,6 +144,14 @@ class ProcurementEngine:
             "moisture_readings": json.dumps([float(m) for m in readings]) if readings else None,
         })
         lot_id = result.scalar()
+        settlement = {}
+        if req.payment is not None:
+            settlement = await settle_at_intake(
+                self.db, supplier_id=supp_row["id"], lot_id=lot_id, payout=total_payout_npr,
+                method=req.payment.method, reference=req.payment.reference,
+                advance_deduction=req.payment.advance_deduction_npr, client_ref=req.idempotency_key,
+                paid_at=now_utc,
+            )
         await self.db.commit()
 
         try:
@@ -163,5 +175,6 @@ class ProcurementEngine:
             "rate_per_kg_npr": final_rate,
             "total_payout_npr": total_payout_npr,
             "status": status_tag,
-            "qr_tag_content": f"https://ximalayacoffee.com/lot/{master_lot_code}"
+            "qr_tag_content": f"https://ximalayacoffee.com/lot/{master_lot_code}",
+            **settlement,
         }

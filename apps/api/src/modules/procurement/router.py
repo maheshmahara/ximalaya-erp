@@ -9,8 +9,10 @@ from apps.api.src.modules.procurement.schemas import (
     IntakeCreateRequest, IntakeRecordResponse, SupplierResponse, PlotResponse, SupplierCreateRequest,
 )
 from apps.api.src.modules.procurement.service import ProcurementEngine
+from apps.api.src.modules.procurement.payments import router as payments_router, LOT_PAID_SQL, ADVANCE_SQL
 
 router = APIRouter(prefix="/procurement", tags=["Procurement & Inbound QC"])
+router.include_router(payments_router)
 
 
 @router.post("/intakes", response_model=IntakeRecordResponse, status_code=status.HTTP_201_CREATED)
@@ -22,14 +24,18 @@ async def create_gate_intake(payload: IntakeCreateRequest, db: AsyncSession = De
 @router.get("/suppliers", response_model=List[SupplierResponse])
 async def list_registered_suppliers(district: str = Query(None), db: AsyncSession = Depends(get_db_session)):
     sql = (
-        "SELECT id, supplier_code, full_name, phone_number, supplier_type, district, altitude_masl, "
-        "payment_method_pref, name_on_bag_consent FROM suppliers"
+        "SELECT s.id, s.supplier_code, s.full_name, s.phone_number, s.supplier_type, s.district, s.altitude_masl, "
+        "s.payment_method_pref, s.name_on_bag_consent, "
+        "COALESCE(a.outstanding, 0)::float AS advance_outstanding, "
+        "COALESCE((SELECT SUM(l.total_payout_npr - COALESCE(p.paid, 0)) FROM intake_lots l "
+        f"LEFT JOIN ({LOT_PAID_SQL}) p ON p.intake_lot_id = l.id WHERE l.supplier_id = s.id), 0)::float AS balance_due "
+        f"FROM suppliers s LEFT JOIN ({ADVANCE_SQL}) a ON a.supplier_id = s.id"
     )
     params = {}
     if district:
-        sql += " WHERE district = :district"
+        sql += " WHERE s.district = :district"
         params["district"] = district
-    sql += " ORDER BY full_name"
+    sql += " ORDER BY s.full_name"
     result = await db.execute(text(sql), params)
     return result.mappings().all()
 

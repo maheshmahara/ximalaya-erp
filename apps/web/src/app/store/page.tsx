@@ -1,0 +1,768 @@
+'use client';
+
+import Link from 'next/link';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+
+/* ------------------------------------------------------------------ types */
+
+type Flag = 'OK' | 'WATCH' | 'REDRY' | null;
+interface Batch {
+  id: string;
+  code: string;
+  kind: 'MIXED' | 'MICRO';
+  product: string;
+  kg: number;
+  status: string;
+  created_at: string;
+  age_days: number;
+  bag_count: number | null;
+  bag_type: string | null;
+  arrival_moisture_pct: number | null;
+  last_moisture_pct: number | null;
+  last_checked_at: string | null;
+  moisture_flag: Flag;
+  check_due: boolean;
+  position_id: string | null;
+  position: string | null;
+  consignment_code: string | null;
+  deliveries: number;
+  farmers: number;
+}
+interface Position {
+  id: string;
+  code: string;
+  label: string | null;
+  capacity_kg: number | null;
+  active: boolean;
+  kg: number;
+  batches: number;
+}
+interface Overview {
+  location_id: string;
+  stores: { id: string; name: string }[];
+  total_kg: number;
+  by_product: { product: string; kg: number; batches: number; bags: number }[];
+  alerts: { redry: string[]; watch: string[]; check_due: string[]; unplaced: string[] };
+  positions: Position[];
+  batches: Batch[];
+  limits: Record<string, [number, number]>;
+}
+interface Movement {
+  kind: string;
+  kg_change: number;
+  kg_after: number;
+  reason: string | null;
+  bag_count: number | null;
+  moisture_pct: number | null;
+  note: string | null;
+  recorded_by: string | null;
+  at: string;
+  from_position: string | null;
+  to_position: string | null;
+}
+interface Detail {
+  batch: Batch;
+  movements: Movement[];
+  sources: { master_lot_code: string; kg: number; full_name: string; supplier_code: string; district: string; assigned_grade: string }[];
+}
+
+/* -------------------------------------------------------------- helpers */
+
+const PRODUCTS: Record<string, { label: string; color: string }> = {
+  RED_CHERRY: { label: 'Red cherry', color: '#c8453b' },
+  DRY_CHERRY: { label: 'Dry cherry', color: '#257de0' },
+  PARCHMENT: { label: 'Parchment', color: '#e0a020' },
+  GREEN_BEANS: { label: 'Green bean', color: '#2e8b57' },
+};
+const REASONS: { value: string; label: string }[] = [
+  { value: 'DRYING_LOSS', label: 'Drying loss' },
+  { value: 'SPILLAGE', label: 'Spillage' },
+  { value: 'DAMAGE', label: 'Damaged / wet' },
+  { value: 'PEST', label: 'Pests' },
+  { value: 'CORRECTION', label: 'Correction' },
+  { value: 'OTHER', label: 'Other' },
+];
+const MOVE_LABEL: Record<string, string> = {
+  RECEIPT: 'Received',
+  PUT_AWAY: 'Placed',
+  MOISTURE_CHECK: 'Moisture check',
+  ADJUSTMENT: 'Adjusted',
+  STOCK_COUNT: 'Stock count',
+  ISSUE: 'Issued to milling',
+};
+const BAG_TYPES = ['Jute', 'GrainPro', 'Poly', 'Jute + GrainPro'];
+const kg = (n: number, d = 1) => `${n.toLocaleString('en-IN', { maximumFractionDigits: d })} kg`;
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const when = (iso: string) =>
+  new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Kathmandu', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const daysSince = (iso: string | null) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400_000) : null);
+const newRef = (p: string) => `${p}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+const field = 'h-11 w-full rounded-xl border border-line bg-paper px-3 text-ink focus:border-gold focus:outline-none';
+const parseReadings = (s: string) =>
+  s
+    .split(/[\s,]+/)
+    .map((x) => parseFloat(x))
+    .filter((x) => Number.isFinite(x));
+
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...init });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof d.detail === 'string' ? d.detail : `HTTP ${res.status}`);
+  return d as T;
+}
+
+function Product({ p }: { p: string }) {
+  const x = PRODUCTS[p];
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: x?.color ?? '#999' }} />
+      {x?.label ?? p}
+    </span>
+  );
+}
+
+function MoistureBadge({ b }: { b: Batch }) {
+  if (b.last_moisture_pct == null) return <span className="text-muted">–</span>;
+  const cls =
+    b.moisture_flag === 'REDRY'
+      ? 'bg-cherry-soft text-cherry'
+      : b.moisture_flag === 'WATCH'
+        ? 'bg-honey-soft text-honey'
+        : 'bg-leaf-soft text-leaf';
+  const label = b.moisture_flag === 'REDRY' ? 're-dry' : b.moisture_flag === 'WATCH' ? 'watch' : 'ok';
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${cls}`}>
+      {b.moisture_flag === 'REDRY' ? '⚠ ' : ''}
+      {b.last_moisture_pct}% · {label}
+    </span>
+  );
+}
+
+function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      className={`min-h-10 rounded-full border px-4 text-sm ${on ? 'border-roast bg-roast text-cream' : 'border-line bg-paper text-ink hover:border-line-strong'}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+// Moisture limits per product, filled from the API (overview.limits)
+let LIMITS: Record<string, [number, number]> = {};
+
+/* --------------------------------------------------------- batch panel */
+
+function BatchPanel({ code, positions, onDone }: { code: string; positions: Position[]; onDone: (msg: string) => void }) {
+  const [d, setD] = useState<Detail | null>(null);
+  const [action, setAction] = useState<'place' | 'moisture' | 'adjust'>('place');
+  const [pos, setPos] = useState('');
+  const [bags, setBags] = useState('');
+  const [bagType, setBagType] = useState('Jute');
+  const [readings, setReadings] = useState('');
+  const [delta, setDelta] = useState('');
+  const [sign, setSign] = useState<-1 | 1>(-1);
+  const [reason, setReason] = useState('DRYING_LOSS');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const x = await api<Detail>(`/api/procurement/store/batches/${code}`);
+    setD(x);
+    setPos(x.batch.position_id ?? positions.find((p) => p.active)?.id ?? '');
+    setBags(x.batch.bag_count != null ? String(x.batch.bag_count) : '');
+    setBagType(x.batch.bag_type ?? 'Jute');
+  }, [code, positions]);
+  useEffect(() => {
+    load().catch((e) => setErr(e.message));
+  }, [load]);
+
+  async function run(url: string, body: object, msg: string) {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(url, { method: 'POST', body: JSON.stringify({ client_ref: newRef('st'), ...body }) });
+      setNote('');
+      setReadings('');
+      setDelta('');
+      await load();
+      onDone(msg);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!d) return <div className="px-4 py-3 text-sm text-muted">{err ?? 'Loading…'}</div>;
+  const b = d.batch;
+  const dry = b.product !== 'RED_CHERRY';
+  const rs = parseReadings(readings);
+  const amt = parseFloat(delta) || 0;
+
+  return (
+    <div className="grid gap-4 border-t border-gold/30 bg-gold-soft/25 px-4 py-4 lg:grid-cols-[1fr_1fr]">
+      <div className="space-y-3">
+        <div className="flex flex-wrap gap-2">
+          <Chip on={action === 'place'} onClick={() => setAction('place')}>
+            Place / bags
+          </Chip>
+          {dry && (
+            <Chip on={action === 'moisture'} onClick={() => setAction('moisture')}>
+              Moisture check
+            </Chip>
+          )}
+          <Chip on={action === 'adjust'} onClick={() => setAction('adjust')}>
+            Adjust weight
+          </Chip>
+        </div>
+
+        {action === 'place' && (
+          <div className="space-y-3 rounded-xl border border-line bg-paper p-3">
+            {positions.filter((p) => p.active).length === 0 ? (
+              <p className="text-sm text-muted">Add store positions first (below the alerts).</p>
+            ) : (
+              <>
+                <label className="block text-sm text-muted">
+                  Position
+                  <select value={pos} onChange={(e) => setPos(e.target.value)} className={`${field} mt-1`}>
+                    {positions
+                      .filter((p) => p.active)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code}
+                          {p.label ? ` · ${p.label}` : ''} ({kg(p.kg)}
+                          {p.capacity_kg ? ` of ${kg(p.capacity_kg)}` : ''})
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block text-sm text-muted">
+                    Bags
+                    <input inputMode="numeric" value={bags} onChange={(e) => setBags(e.target.value.replace(/\D/g, ''))} className={`${field} mt-1`} />
+                  </label>
+                  <label className="block text-sm text-muted">
+                    Bag type
+                    <select value={bagType} onChange={(e) => setBagType(e.target.value)} className={`${field} mt-1`}>
+                      {BAG_TYPES.map((t) => (
+                        <option key={t}>{t}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy || !pos}
+                  onClick={() =>
+                    run(`/api/procurement/store/batches/${b.code}/put-away`, { position_id: pos, bag_count: bags ? parseInt(bags) : null, bag_type: bagType }, `${b.code} placed.`)
+                  }
+                  className="gold-fill min-h-11 w-full rounded-xl font-semibold disabled:opacity-50"
+                >
+                  {b.position_id ? 'Move / update bags' : 'Place in store'}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {action === 'moisture' && (
+          <div className="space-y-3 rounded-xl border border-line bg-paper p-3">
+            <label className="block text-sm text-muted">
+              Readings (%), from different bags, separated by commas
+              <input value={readings} onChange={(e) => setReadings(e.target.value.replace(/[^0-9., ]/g, ''))} placeholder="11.9, 12.2, 12.0" className={`${field} mt-1`} />
+            </label>
+            <div className="text-xs text-muted">
+              {rs.length ? `Average ${(rs.reduce((a, x) => a + x, 0) / rs.length).toFixed(1)}% · ` : ''}
+              Safe up to {(LIMITS[b.product] ?? [12.5, 13.5])[0]}%; re-dry above{' '}
+              {(LIMITS[b.product] ?? [12.5, 13.5])[1]}%.
+            </div>
+            <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 300))} placeholder="Note (optional)" className={field} />
+            <button
+              type="button"
+              disabled={busy || !rs.length}
+              onClick={() => run(`/api/procurement/store/batches/${b.code}/moisture`, { readings: rs, note: note || null }, `Moisture check saved for ${b.code}.`)}
+              className="gold-fill min-h-11 w-full rounded-xl font-semibold disabled:opacity-50"
+            >
+              Save moisture check
+            </button>
+          </div>
+        )}
+
+        {action === 'adjust' && (
+          <div className="space-y-3 rounded-xl border border-line bg-paper p-3">
+            <div className="flex gap-2">
+              <Chip on={sign === -1} onClick={() => setSign(-1)}>
+                Less (loss)
+              </Chip>
+              <Chip
+                on={sign === 1}
+                onClick={() => {
+                  setSign(1);
+                  setReason('CORRECTION');
+                }}
+              >
+                More (correction)
+              </Chip>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-sm text-muted">
+                How many kg
+                <input inputMode="decimal" value={delta} onChange={(e) => setDelta(e.target.value.replace(/[^0-9.]/g, ''))} className={`${field} mt-1`} />
+              </label>
+              <label className="block text-sm text-muted">
+                Why
+                <select value={reason} onChange={(e) => setReason(e.target.value)} className={`${field} mt-1`}>
+                  {REASONS.filter((r) => sign === -1 || r.value === 'CORRECTION' || r.value === 'OTHER').map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 300))} placeholder={reason === 'OTHER' ? 'What happened? (required)' : 'Note (optional)'} className={field} />
+            <div className="text-xs text-muted">
+              {kg(b.kg, 3)} → <b className="text-ink">{kg(Math.max(0, b.kg + sign * amt), 3)}</b>
+            </div>
+            <button
+              type="button"
+              disabled={busy || amt <= 0 || (reason === 'OTHER' && !note.trim()) || b.kg + sign * amt < 0}
+              onClick={() =>
+                run(`/api/procurement/store/batches/${b.code}/adjust`, { kg_change: Math.round(sign * amt * 1000) / 1000, reason, note: note || null }, `${b.code} adjusted.`)
+              }
+              className="gold-fill min-h-11 w-full rounded-xl font-semibold disabled:opacity-50"
+            >
+              Save adjustment
+            </button>
+          </div>
+        )}
+        {err && <p className="rounded-lg bg-cherry-soft px-3 py-2 text-sm text-cherry">{err}</p>}
+
+        <div className="rounded-xl border border-line bg-paper p-3">
+          <div className="text-sm font-semibold text-ink">Inside this batch</div>
+          <ul className="mt-2 space-y-1 text-xs">
+            {d.sources.map((s) => (
+              <li key={s.master_lot_code} className="flex justify-between gap-3">
+                <span>
+                  <Link href={`/lot/${s.master_lot_code}`} className="text-gold-deep underline">
+                    {s.master_lot_code}
+                  </Link>{' '}
+                  {s.full_name} · {s.district}
+                </span>
+                <span className="tabular">{kg(s.kg)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-line bg-paper p-3">
+        <div className="text-sm font-semibold text-ink">History</div>
+        <ol className="mt-2 space-y-2 text-sm">
+          {d.movements.map((m, i) => (
+            <li key={i} className="border-l-2 border-gold/50 pl-3">
+              <div className="flex justify-between gap-3">
+                <span className="text-ink">
+                  {MOVE_LABEL[m.kind] ?? m.kind}
+                  {m.reason ? ` · ${REASONS.find((r) => r.value === m.reason)?.label ?? m.reason}` : ''}
+                </span>
+                <span className="tabular text-xs text-muted">{when(m.at)}</span>
+              </div>
+              <div className="tabular text-xs text-muted">
+                {m.kg_change !== 0 && (
+                  <span className={m.kg_change < 0 ? 'text-cherry' : 'text-leaf'}>
+                    {m.kg_change > 0 ? '+' : ''}
+                    {kg(m.kg_change, 3)} →{' '}
+                  </span>
+                )}
+                {kg(m.kg_after, 3)}
+                {m.to_position ? ` · ${m.from_position ? `${m.from_position} → ` : ''}${m.to_position}` : ''}
+                {m.bag_count != null ? ` · ${m.bag_count} bags` : ''}
+                {m.moisture_pct != null ? ` · ${m.moisture_pct}%` : ''}
+                {m.recorded_by ? ` · ${m.recorded_by}` : ''}
+                {m.note ? ` · ${m.note}` : ''}
+              </div>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------- stock count */
+
+function StockCount({ batches, onDone, onCancel }: { batches: Batch[]; onDone: (msg: string) => void; onCancel: () => void }) {
+  const [counts, setCounts] = useState<Record<string, string>>(() => Object.fromEntries(batches.map((b) => [b.code, String(b.kg)])));
+  const [by, setBy] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const diffs = batches.map((b) => ({ b, c: parseFloat(counts[b.code]) }));
+  const total = diffs.reduce((a, x) => a + (Number.isFinite(x.c) ? x.c - x.b.kg : 0), 0);
+  const ok = diffs.every((x) => Number.isFinite(x.c) && x.c >= 0);
+
+  async function submit() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await api<{ total_difference_kg: number; lines: unknown[] }>('/api/procurement/store/stock-count', {
+        method: 'POST',
+        body: JSON.stringify({
+          client_ref: newRef('count'),
+          recorded_by: by.trim() || null,
+          lines: diffs.map((x) => ({ batch_code: x.b.code, counted_kg: Math.round(x.c * 1000) / 1000 })),
+        }),
+      });
+      onDone(`Stock count saved: ${r.lines.length} batches, difference ${kg(r.total_difference_kg, 3)}.`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="mt-4 rounded-2xl border border-gold/40 bg-paper p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h2 className="font-display text-xl text-ink">Stock count</h2>
+        <button type="button" onClick={onCancel} className="text-sm text-muted underline">
+          Cancel
+        </button>
+      </div>
+      <p className="mt-1 text-sm text-muted">Weigh what is physically in each batch. The book weight is set to your count and the difference is logged.</p>
+      <div className="mt-3 max-h-[28rem] overflow-auto">
+        <table className="w-full min-w-[560px] text-sm">
+          <thead className="sticky top-0 bg-paper text-left text-xs text-muted">
+            <tr>
+              <th className="py-2 pr-3 font-normal">Batch</th>
+              <th className="py-2 pr-3 font-normal">Position</th>
+              <th className="py-2 pr-3 text-right font-normal">Book</th>
+              <th className="py-2 pr-3 font-normal">Counted (kg)</th>
+              <th className="py-2 text-right font-normal">Difference</th>
+            </tr>
+          </thead>
+          <tbody className="tabular">
+            {diffs.map(({ b, c }) => {
+              const diff = Number.isFinite(c) ? c - b.kg : NaN;
+              return (
+                <tr key={b.code} className="border-t border-line">
+                  <td className="py-2 pr-3">
+                    {b.code}
+                    <div className="text-xs text-muted">
+                      <Product p={b.product} />
+                    </div>
+                  </td>
+                  <td className="py-2 pr-3">{b.position ?? '–'}</td>
+                  <td className="py-2 pr-3 text-right">{kg(b.kg, 3)}</td>
+                  <td className="py-2 pr-3">
+                    <input
+                      inputMode="decimal"
+                      value={counts[b.code]}
+                      aria-label={`Counted weight of ${b.code}`}
+                      onChange={(e) => setCounts({ ...counts, [b.code]: e.target.value.replace(/[^0-9.]/g, '') })}
+                      className="h-10 w-28 rounded-lg border border-line bg-paper px-2 text-right focus:border-gold focus:outline-none"
+                    />
+                  </td>
+                  <td className={`py-2 text-right ${diff < 0 ? 'text-cherry' : diff > 0 ? 'text-leaf' : 'text-muted'}`}>
+                    {Number.isFinite(diff) ? `${diff > 0 ? '+' : ''}${kg(diff, 3)}` : '–'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <label className="text-sm text-muted">
+          Counted by
+          <input value={by} onChange={(e) => setBy(e.target.value.slice(0, 80))} className={`${field} mt-1 w-56`} />
+        </label>
+        <span className="tabular text-sm text-ink">
+          Total difference <b className={total < 0 ? 'text-cherry' : ''}>{`${total > 0 ? '+' : ''}${kg(total, 3)}`}</b>
+        </span>
+        <button type="button" disabled={!ok || busy} onClick={submit} className="gold-fill ml-auto min-h-11 rounded-xl px-6 font-semibold disabled:opacity-50">
+          {busy ? 'Saving…' : 'Save count'}
+        </button>
+      </div>
+      {err && <p className="mt-2 text-sm text-cherry">{err}</p>}
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------- page */
+
+export default function CentralStorePage() {
+  const [storeId, setStoreId] = useState<string | null>(null);
+  const [o, setO] = useState<Overview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const [product, setProduct] = useState<string | null>(null);
+  const [view, setView] = useState<'all' | 'attention'>('all');
+  const [open, setOpen] = useState<string | null>(null);
+  const [counting, setCounting] = useState(false);
+  const [newPos, setNewPos] = useState({ code: '', label: '', cap: '' });
+
+  const load = useCallback(async () => {
+    try {
+      const x = await api<Overview>(`/api/procurement/store/overview${storeId ? `?location_id=${storeId}` : ''}`);
+      LIMITS = x.limits;
+      setO(x);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+    }
+  }, [storeId]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  function done(msg: string) {
+    setFlash(msg);
+    setCounting(false);
+    load();
+  }
+
+  async function addPosition() {
+    try {
+      await api('/api/procurement/store/positions', {
+        method: 'POST',
+        body: JSON.stringify({ location_id: o?.location_id, code: newPos.code, label: newPos.label || null, capacity_kg: newPos.cap ? parseFloat(newPos.cap) : null }),
+      });
+      setNewPos({ code: '', label: '', cap: '' });
+      done(`Position ${newPos.code.toUpperCase()} added.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+    }
+  }
+
+  const attention = useMemo(() => {
+    if (!o) return new Set<string>();
+    return new Set([...o.alerts.redry, ...o.alerts.watch, ...o.alerts.check_due, ...o.alerts.unplaced]);
+  }, [o]);
+  const rows = (o?.batches ?? []).filter((b) => (!product || b.product === product) && (view === 'all' || attention.has(b.code)));
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl text-ink">Central store</h1>
+          <p className="mt-1 text-sm text-muted">Coffee in store, where it sits, its moisture and every change to it</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {o && o.stores.length > 1 && (
+            <select value={o.location_id} onChange={(e) => setStoreId(e.target.value)} className="h-11 rounded-xl border border-line bg-paper px-3 text-sm">
+              {o.stores.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <Link href="/procurement/transfers" className="inline-flex min-h-11 items-center rounded-xl border border-line bg-paper px-4 text-sm text-ink">
+            Receive a truck
+          </Link>
+          <button type="button" onClick={() => setCounting(true)} disabled={!o?.batches.length} className="min-h-11 rounded-xl bg-roast px-4 text-sm font-semibold text-cream disabled:opacity-40">
+            Stock count
+          </button>
+        </div>
+      </div>
+
+      {flash && (
+        <div className="mt-4 flex items-start justify-between gap-3 rounded-2xl border border-leaf/30 bg-leaf-soft px-5 py-3 text-sm text-leaf">
+          <span>✓ {flash}</span>
+          <button type="button" onClick={() => setFlash(null)} className="text-xs underline">
+            close
+          </button>
+        </div>
+      )}
+      {error && <div className="mt-4 rounded-2xl border border-cherry/30 bg-cherry-soft px-5 py-3 text-sm text-cherry">{error}</div>}
+
+      {o && (
+        <>
+          {/* Stock by product */}
+          <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
+            <div className="rounded-2xl border border-line bg-paper p-4 sm:p-5">
+              <div className="text-sm text-muted">In store</div>
+              <div className="tabular mt-2 font-display text-2xl text-ink sm:text-3xl">{kg(o.total_kg)}</div>
+              <div className="mt-1 text-xs text-muted">{plural(o.batches.length, 'batch', 'batches')}</div>
+            </div>
+            {o.by_product.map((p) => (
+              <div key={p.product} className="rounded-2xl border border-line bg-paper p-4 sm:p-5">
+                <div className="text-sm text-muted">
+                  <Product p={p.product} />
+                </div>
+                <div className="tabular mt-2 font-display text-2xl text-ink">{kg(p.kg)}</div>
+                <div className="mt-1 text-xs text-muted">
+                  {plural(p.batches, 'batch', 'batches')}
+                  {p.bags ? ` · ${p.bags} bags` : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Alerts */}
+          {attention.size > 0 && (
+            <div className="mt-4 flex flex-wrap gap-2 text-sm">
+              {o.alerts.redry.length > 0 && (
+                <span className="rounded-full bg-cherry-soft px-3 py-1.5 text-cherry">⚠ {plural(o.alerts.redry.length, 'batch', 'batches')} too wet: re-dry</span>
+              )}
+              {o.alerts.watch.length > 0 && (
+                <span className="rounded-full bg-honey-soft px-3 py-1.5 text-honey">{plural(o.alerts.watch.length, 'batch', 'batches')} near the moisture limit</span>
+              )}
+              {o.alerts.check_due.length > 0 && (
+                <span className="rounded-full bg-cream px-3 py-1.5 text-ink ring-1 ring-line">
+                  {plural(o.alerts.check_due.length, 'batch', 'batches')} not checked for 14+ days
+                </span>
+              )}
+              {o.alerts.unplaced.length > 0 && (
+                <span className="rounded-full bg-cream px-3 py-1.5 text-ink ring-1 ring-line">{plural(o.alerts.unplaced.length, 'batch', 'batches')} not placed yet</span>
+              )}
+            </div>
+          )}
+
+          {counting && <StockCount batches={o.batches} onDone={done} onCancel={() => setCounting(false)} />}
+
+          {/* Positions */}
+          <section className="mt-5 rounded-2xl border border-line bg-paper p-5">
+            <h2 className="font-display text-xl text-ink">Positions</h2>
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+              {o.positions.map((p) => {
+                const pct = p.capacity_kg ? Math.min(100, (p.kg / p.capacity_kg) * 100) : null;
+                return (
+                  <div key={p.id} className={`rounded-xl border px-3 py-2 ${p.active ? 'border-line' : 'border-dashed border-line opacity-60'}`}>
+                    <div className="flex items-baseline justify-between">
+                      <span className="font-semibold text-ink">{p.code}</span>
+                      <span className="text-xs text-muted">{p.batches}</span>
+                    </div>
+                    {p.label && <div className="truncate text-xs text-muted">{p.label}</div>}
+                    <div className="tabular mt-1 text-sm text-ink">{kg(p.kg)}</div>
+                    {pct != null && (
+                      <div className="mt-1 h-1.5 rounded-full bg-cream">
+                        <div className={`h-1.5 rounded-full ${pct > 90 ? 'bg-cherry' : 'bg-gold'}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+              <input value={newPos.code} onChange={(e) => setNewPos({ ...newPos, code: e.target.value.slice(0, 24) })} placeholder="Code, e.g. A-1" className="h-10 w-32 rounded-lg border border-line px-2" />
+              <input value={newPos.label} onChange={(e) => setNewPos({ ...newPos, label: e.target.value.slice(0, 80) })} placeholder="Label (optional)" className="h-10 flex-1 rounded-lg border border-line px-2" />
+              <input inputMode="decimal" value={newPos.cap} onChange={(e) => setNewPos({ ...newPos, cap: e.target.value.replace(/[^0-9.]/g, '') })} placeholder="Capacity kg" className="h-10 w-32 rounded-lg border border-line px-2" />
+              <button type="button" disabled={!newPos.code.trim()} onClick={addPosition} className="min-h-10 rounded-lg bg-roast px-3 text-sm text-cream disabled:opacity-40">
+                Add position
+              </button>
+            </div>
+          </section>
+
+          {/* Batches */}
+          <section className="mt-5 rounded-2xl border border-line bg-paper p-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="mr-2 font-display text-xl text-ink">Batches</h2>
+              <Chip on={view === 'all'} onClick={() => setView('all')}>
+                All
+              </Chip>
+              <Chip on={view === 'attention'} onClick={() => setView('attention')}>
+                Needs attention ({attention.size})
+              </Chip>
+              <span className="mx-1 hidden h-6 w-px bg-line sm:block" />
+              <Chip on={!product} onClick={() => setProduct(null)}>
+                All products
+              </Chip>
+              {o.by_product.map((p) => (
+                <Chip key={p.product} on={product === p.product} onClick={() => setProduct(p.product)}>
+                  {PRODUCTS[p.product]?.label ?? p.product}
+                </Chip>
+              ))}
+            </div>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[820px] text-sm">
+                <thead className="text-left text-xs text-muted">
+                  <tr>
+                    <th className="py-2 pr-3 font-normal">Batch</th>
+                    <th className="py-2 pr-3 font-normal">Product</th>
+                    <th className="py-2 pr-3 font-normal">Position</th>
+                    <th className="py-2 pr-3 text-right font-normal">Weight</th>
+                    <th className="py-2 pr-3 font-normal">Moisture</th>
+                    <th className="py-2 pr-3 font-normal">In store</th>
+                    <th className="py-2 pr-3 font-normal">From</th>
+                    <th className="py-2 font-normal" />
+                  </tr>
+                </thead>
+                <tbody className="tabular">
+                  {rows.map((b) => {
+                    const checked = daysSince(b.last_checked_at);
+                    return (
+                      <Fragment key={b.id}>
+                        <tr className={`border-t border-line align-top ${open === b.code ? 'bg-gold-soft/25' : ''}`}>
+                          <td className="py-2 pr-3">
+                            {b.code}
+                            <div className="text-xs">
+                              {b.kind === 'MICRO' ? <span className="rounded bg-gold-soft px-1 text-gold-deep">micro-lot</span> : <span className="text-muted">mixed</span>}
+                            </div>
+                          </td>
+                          <td className="py-2 pr-3">
+                            <Product p={b.product} />
+                          </td>
+                          <td className="py-2 pr-3">
+                            {b.position ?? <span className="text-honey">not placed</span>}
+                            <div className="text-xs text-muted">
+                              {b.bag_count != null ? `${b.bag_count} ${b.bag_type ?? ''} bags` : ''}
+                            </div>
+                          </td>
+                          <td className="py-2 pr-3 text-right">{kg(b.kg)}</td>
+                          <td className="py-2 pr-3">
+                            <MoistureBadge b={b} />
+                            {b.product !== 'RED_CHERRY' && (
+                              <div className={`text-xs ${b.check_due ? 'text-honey' : 'text-muted'}`}>
+                                {checked == null ? 'never checked' : checked === 0 ? 'checked today' : `checked ${checked} d ago`}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2 pr-3">
+                            {b.age_days} d<div className="text-xs text-muted">{when(b.created_at)}</div>
+                          </td>
+                          <td className="py-2 pr-3">
+                            {plural(b.deliveries, 'delivery', 'deliveries')}
+                            <div className="text-xs text-muted">
+                              {plural(b.farmers, 'farmer', 'farmers')}
+                              {b.consignment_code ? ` · ${b.consignment_code}` : ''}
+                            </div>
+                          </td>
+                          <td className="py-2 text-right">
+                            <button type="button" onClick={() => setOpen(open === b.code ? null : b.code)} className="min-h-9 rounded-lg border border-line px-3 text-xs text-ink">
+                              {open === b.code ? 'Close' : 'Open'}
+                            </button>
+                          </td>
+                        </tr>
+                        {open === b.code && (
+                          <tr>
+                            <td colSpan={8} className="p-0">
+                              <BatchPanel code={b.code} positions={o.positions} onDone={(m) => { setFlash(m); load(); }} />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                  {rows.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-muted">
+                        {o.batches.length ? 'Nothing matches this filter.' : 'The store is empty: stock appears when a truck is received.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

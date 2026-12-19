@@ -1,0 +1,345 @@
+"""Central store: positions, put-away, moisture checks, weight adjustments, stock counts.
+
+Every change to a stock batch writes a stock_movements line (see migration 009), so a batch's
+weight can always be explained from its history.
+"""
+import json
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import List, Literal, Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from apps.api.src.core.database import get_db_session
+
+router = APIRouter(prefix="/store", tags=["Central store"])
+
+KG = Decimal("0.001")
+# Safe storage moisture (%). "watch" = above Grade A limit, "re-dry" = above Grade B limit.
+# Same limits as DRY_RULES in procurement/service.py.
+MOISTURE_LIMITS = {
+    "DRY_CHERRY": (12.5, 14.0),
+    "PARCHMENT": (12.5, 13.5),
+    "GREEN_BEANS": (12.5, 13.0),
+}
+CHECK_EVERY_DAYS = 14
+ADJUST_REASONS = ("DRYING_LOSS", "SPILLAGE", "DAMAGE", "PEST", "CORRECTION", "OTHER")
+
+
+def moisture_flag(product: str, m) -> Optional[str]:
+    lim = MOISTURE_LIMITS.get(product)
+    if not lim or m is None:
+        return None
+    m = float(m)
+    return "REDRY" if m > lim[1] else "WATCH" if m > lim[0] else "OK"
+
+
+async def default_store(db: AsyncSession, location_id: Optional[UUID]):
+    if location_id:
+        return location_id
+    lid = (await db.execute(text(
+        "SELECT id FROM stock_locations WHERE kind = 'STORE' AND active ORDER BY name LIMIT 1"))).scalar()
+    if not lid:
+        raise HTTPException(status_code=404, detail="No store location. Add one under Transfers → Places.")
+    return lid
+
+
+async def lock_batch(db: AsyncSession, code: str):
+    b = (await db.execute(text("""
+        SELECT id, code, product, kg, status, position_id, bag_count, location_id FROM stock_batches
+        WHERE code = :c FOR UPDATE
+    """), {"c": code})).mappings().first()
+    if not b:
+        raise HTTPException(status_code=404, detail="Batch not found.")
+    return b
+
+
+async def already(db: AsyncSession, client_ref: Optional[str]) -> bool:
+    if not client_ref:
+        return False
+    return bool((await db.execute(text("SELECT 1 FROM stock_movements WHERE client_ref = :c"), {"c": client_ref})).scalar())
+
+
+async def log(db: AsyncSession, **f):
+    await db.execute(text("""
+        INSERT INTO stock_movements (batch_id, kind, kg_change, kg_after, reason, from_position_id, to_position_id,
+                                     bag_count, moisture_pct, moisture_readings, note, recorded_by, client_ref)
+        VALUES (:batch_id, :kind, :kg_change, :kg_after, :reason, :from_pos, :to_pos, :bags, :m, CAST(:mr AS jsonb),
+                :note, :by, :cref)
+    """), {"batch_id": f["batch_id"], "kind": f["kind"], "kg_change": f.get("kg_change", 0), "kg_after": f["kg_after"],
+           "reason": f.get("reason"), "from_pos": f.get("from_pos"), "to_pos": f.get("to_pos"), "bags": f.get("bags"),
+           "m": f.get("m"), "mr": json.dumps(f["mr"]) if f.get("mr") else None, "note": f.get("note"),
+           "by": f.get("by"), "cref": f.get("cref")})
+
+
+def avg(readings: List[Decimal]) -> Decimal:
+    if any(r < 5 or r > 75 for r in readings):
+        raise HTTPException(status_code=422, detail="Moisture readings must be between 5% and 75%.")
+    return (sum(readings) / len(readings)).quantize(Decimal("0.1"))
+
+
+# ------------------------------------------------------------------ read
+
+BATCH_SQL = """
+    SELECT b.id, b.code, b.kind, b.product, b.kg, b.status, b.created_at, b.bag_count, b.bag_type,
+           b.moisture_pct AS arrival_moisture_pct, b.last_moisture_pct, b.last_checked_at,
+           p.id AS position_id, p.code AS position, l.name AS location, c.code AS consignment_code,
+           (SELECT COUNT(*) FROM stock_batch_sources s WHERE s.batch_id = b.id) AS deliveries,
+           (SELECT COUNT(DISTINCT il.supplier_id) FROM stock_batch_sources s JOIN intake_lots il ON il.id = s.intake_lot_id
+             WHERE s.batch_id = b.id) AS farmers
+    FROM stock_batches b
+    JOIN stock_locations l ON l.id = b.location_id
+    LEFT JOIN store_positions p ON p.id = b.position_id
+    LEFT JOIN consignments c ON c.id = b.consignment_id
+"""
+
+
+def batch_json(r) -> dict:
+    now = datetime.now(timezone.utc)
+    last = r["last_checked_at"]
+    due = r["product"] in MOISTURE_LIMITS and (last is None or (now - last).days >= CHECK_EVERY_DAYS)
+    return {
+        "id": str(r["id"]), "code": r["code"], "kind": r["kind"], "product": r["product"], "kg": float(r["kg"]),
+        "status": r["status"], "created_at": r["created_at"].isoformat(), "age_days": (now - r["created_at"]).days,
+        "bag_count": r["bag_count"], "bag_type": r["bag_type"],
+        "arrival_moisture_pct": float(r["arrival_moisture_pct"]) if r["arrival_moisture_pct"] is not None else None,
+        "last_moisture_pct": float(r["last_moisture_pct"]) if r["last_moisture_pct"] is not None else None,
+        "last_checked_at": last.isoformat() if last else None,
+        "moisture_flag": moisture_flag(r["product"], r["last_moisture_pct"]),
+        "check_due": bool(due),
+        "position_id": str(r["position_id"]) if r["position_id"] else None, "position": r["position"],
+        "location": r["location"], "consignment_code": r["consignment_code"],
+        "deliveries": r["deliveries"], "farmers": r["farmers"],
+    }
+
+
+@router.get("/overview")
+async def overview(location_id: Optional[UUID] = None, db: AsyncSession = Depends(get_db_session)):
+    loc = await default_store(db, location_id)
+    rows = (await db.execute(text(BATCH_SQL + " WHERE b.location_id = :l AND b.status = 'IN_STOCK'"), {"l": loc})).mappings().all()
+    batches = [batch_json(r) for r in rows]
+    by_product = {}
+    for b in batches:
+        p = by_product.setdefault(b["product"], {"product": b["product"], "kg": 0.0, "batches": 0, "bags": 0})
+        p["kg"] = round(p["kg"] + b["kg"], 3)
+        p["batches"] += 1
+        p["bags"] += b["bag_count"] or 0
+    positions = (await db.execute(text("""
+        SELECT p.id, p.code, p.label, p.capacity_kg, p.active,
+               COALESCE(SUM(b.kg) FILTER (WHERE b.status = 'IN_STOCK'), 0) AS kg,
+               COUNT(b.id) FILTER (WHERE b.status = 'IN_STOCK') AS batches
+        FROM store_positions p LEFT JOIN stock_batches b ON b.position_id = p.id
+        WHERE p.location_id = :l GROUP BY p.id ORDER BY p.code
+    """), {"l": loc})).mappings().all()
+    locs = (await db.execute(text("SELECT id, name FROM stock_locations WHERE kind = 'STORE' AND active ORDER BY name"))).mappings().all()
+    return {
+        "location_id": str(loc),
+        "stores": [{"id": str(x["id"]), "name": x["name"]} for x in locs],
+        "total_kg": round(sum(b["kg"] for b in batches), 3),
+        "by_product": sorted(by_product.values(), key=lambda x: x["product"]),
+        "alerts": {
+            "redry": [b["code"] for b in batches if b["moisture_flag"] == "REDRY"],
+            "watch": [b["code"] for b in batches if b["moisture_flag"] == "WATCH"],
+            "check_due": [b["code"] for b in batches if b["check_due"]],
+            "unplaced": [b["code"] for b in batches if not b["position_id"]],
+        },
+        "positions": [{"id": str(p["id"]), "code": p["code"], "label": p["label"], "active": p["active"],
+                       "capacity_kg": float(p["capacity_kg"]) if p["capacity_kg"] is not None else None,
+                       "kg": float(p["kg"]), "batches": p["batches"]} for p in positions],
+        "batches": batches,
+        "limits": MOISTURE_LIMITS,
+    }
+
+
+@router.get("/batches/{code}")
+async def batch_detail(code: str, db: AsyncSession = Depends(get_db_session)):
+    r = (await db.execute(text(BATCH_SQL + " WHERE b.code = :c"), {"c": code})).mappings().first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Batch not found.")
+    moves = (await db.execute(text("""
+        SELECT m.kind, m.kg_change, m.kg_after, m.reason, m.bag_count, m.moisture_pct, m.moisture_readings, m.note,
+               m.recorded_by, m.at, fp.code AS from_position, tp.code AS to_position
+        FROM stock_movements m
+        LEFT JOIN store_positions fp ON fp.id = m.from_position_id
+        LEFT JOIN store_positions tp ON tp.id = m.to_position_id
+        WHERE m.batch_id = :b ORDER BY m.at DESC
+    """), {"b": r["id"]})).mappings().all()
+    sources = (await db.execute(text("""
+        SELECT l.master_lot_code, l.intake_timestamp, l.assigned_grade, src.kg, s.full_name, s.supplier_code, s.district
+        FROM stock_batch_sources src JOIN intake_lots l ON l.id = src.intake_lot_id JOIN suppliers s ON s.id = l.supplier_id
+        WHERE src.batch_id = :b ORDER BY src.kg DESC
+    """), {"b": r["id"]})).mappings().all()
+    return {
+        "batch": batch_json(r),
+        "movements": [{**dict(m), "kg_change": float(m["kg_change"]), "kg_after": float(m["kg_after"]),
+                       "moisture_pct": float(m["moisture_pct"]) if m["moisture_pct"] is not None else None,
+                       "at": m["at"].isoformat()} for m in moves],
+        "sources": [{**dict(s), "kg": float(s["kg"]), "intake_timestamp": s["intake_timestamp"].isoformat()} for s in sources],
+    }
+
+
+# ------------------------------------------------------------- positions
+
+class PositionIn(BaseModel):
+    location_id: Optional[UUID] = None
+    code: str = Field(..., min_length=1, max_length=24)
+    label: Optional[str] = Field(default=None, max_length=80)
+    capacity_kg: Optional[Decimal] = Field(default=None, ge=0, max_digits=12, decimal_places=1)
+    active: bool = True
+
+
+@router.post("/positions", status_code=201)
+async def add_position(body: PositionIn, db: AsyncSession = Depends(get_db_session)):
+    loc = await default_store(db, body.location_id)
+    try:
+        pid = (await db.execute(text("""
+            INSERT INTO store_positions (location_id, code, label, capacity_kg, active) VALUES (:l, :c, :lb, :cap, :a) RETURNING id
+        """), {"l": loc, "c": body.code.strip().upper(), "lb": body.label, "cap": body.capacity_kg, "a": body.active})).scalar()
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="That position code already exists in this store.")
+    await db.commit()
+    return {"id": str(pid)}
+
+
+@router.put("/positions/{position_id}")
+async def update_position(position_id: UUID, body: PositionIn, db: AsyncSession = Depends(get_db_session)):
+    try:
+        res = await db.execute(text("""
+            UPDATE store_positions SET code = :c, label = :lb, capacity_kg = :cap, active = :a WHERE id = :id RETURNING id
+        """), {"id": position_id, "c": body.code.strip().upper(), "lb": body.label, "cap": body.capacity_kg, "a": body.active})
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="That position code already exists in this store.")
+    if not res.scalar():
+        raise HTTPException(status_code=404, detail="Position not found.")
+    await db.commit()
+    return {"status": "updated"}
+
+
+# --------------------------------------------------------------- actions
+
+class PutAway(BaseModel):
+    client_ref: str = Field(..., min_length=8, max_length=80)
+    position_id: UUID
+    bag_count: Optional[int] = Field(default=None, ge=0, le=100000)
+    bag_type: Optional[str] = Field(default=None, max_length=24)
+    note: Optional[str] = Field(default=None, max_length=300)
+    recorded_by: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.post("/batches/{code}/put-away")
+async def put_away(code: str, body: PutAway, db: AsyncSession = Depends(get_db_session)):
+    if await already(db, body.client_ref):
+        return {"status": "already recorded"}
+    b = await lock_batch(db, code)
+    if b["status"] != "IN_STOCK":
+        raise HTTPException(status_code=409, detail="This batch is no longer in stock.")
+    pos = (await db.execute(text("SELECT id, location_id FROM store_positions WHERE id = :p AND active"), {"p": body.position_id})).mappings().first()
+    if not pos or pos["location_id"] != b["location_id"]:
+        raise HTTPException(status_code=422, detail="Choose a position in the store where this batch is.")
+    await db.execute(text("""
+        UPDATE stock_batches SET position_id = :p, bag_count = COALESCE(CAST(:bags AS int), bag_count),
+               bag_type = COALESCE(CAST(:bt AS text), bag_type)
+        WHERE id = :id
+    """), {"p": body.position_id, "bags": body.bag_count, "bt": body.bag_type, "id": b["id"]})
+    await log(db, batch_id=b["id"], kind="PUT_AWAY", kg_after=b["kg"], from_pos=b["position_id"], to_pos=body.position_id,
+              bags=body.bag_count, note=body.note, by=body.recorded_by, cref=body.client_ref)
+    await db.commit()
+    return {"status": "placed"}
+
+
+class MoistureCheck(BaseModel):
+    client_ref: str = Field(..., min_length=8, max_length=80)
+    readings: List[Decimal] = Field(..., min_length=1, max_length=20)
+    note: Optional[str] = Field(default=None, max_length=300)
+    recorded_by: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.post("/batches/{code}/moisture")
+async def moisture_check(code: str, body: MoistureCheck, db: AsyncSession = Depends(get_db_session)):
+    if await already(db, body.client_ref):
+        return {"status": "already recorded"}
+    b = await lock_batch(db, code)
+    m = avg(body.readings)
+    now = datetime.now(timezone.utc)
+    await db.execute(text("UPDATE stock_batches SET last_moisture_pct = :m, last_checked_at = :at WHERE id = :id"),
+                     {"m": m, "at": now, "id": b["id"]})
+    await log(db, batch_id=b["id"], kind="MOISTURE_CHECK", kg_after=b["kg"], m=m, mr=[float(x) for x in body.readings],
+              note=body.note, by=body.recorded_by, cref=body.client_ref)
+    await db.commit()
+    return {"status": "recorded", "moisture_pct": float(m), "flag": moisture_flag(b["product"], m)}
+
+
+class Adjust(BaseModel):
+    client_ref: str = Field(..., min_length=8, max_length=80)
+    kg_change: Decimal = Field(..., max_digits=12, decimal_places=3)  # negative = loss
+    reason: Literal["DRYING_LOSS", "SPILLAGE", "DAMAGE", "PEST", "CORRECTION", "OTHER"]
+    note: Optional[str] = Field(default=None, max_length=300)
+    recorded_by: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.post("/batches/{code}/adjust")
+async def adjust(code: str, body: Adjust, db: AsyncSession = Depends(get_db_session)):
+    if await already(db, body.client_ref):
+        return {"status": "already recorded"}
+    if body.kg_change == 0:
+        raise HTTPException(status_code=422, detail="Enter how many kg changed.")
+    if body.reason == "OTHER" and not (body.note or "").strip():
+        raise HTTPException(status_code=422, detail="Say what happened in the note.")
+    b = await lock_batch(db, code)
+    if b["status"] != "IN_STOCK":
+        raise HTTPException(status_code=409, detail="This batch is no longer in stock.")
+    new = (Decimal(b["kg"]) + body.kg_change).quantize(KG)
+    if new < 0:
+        raise HTTPException(status_code=422, detail=f"Only {b['kg']} kg is in this batch.")
+    if body.kg_change > 0 and body.reason not in ("CORRECTION", "OTHER"):
+        raise HTTPException(status_code=422, detail="Weight can only go up as a correction.")
+    await db.execute(text("UPDATE stock_batches SET kg = CAST(:kg AS numeric), status = CASE WHEN CAST(:kg AS numeric) = 0 THEN 'USED' ELSE status END WHERE id = :id"),
+                     {"kg": new, "id": b["id"]})
+    await log(db, batch_id=b["id"], kind="ADJUSTMENT", kg_change=body.kg_change, kg_after=new, reason=body.reason,
+              note=body.note, by=body.recorded_by, cref=body.client_ref)
+    await db.commit()
+    return {"status": "adjusted", "kg": float(new)}
+
+
+class CountLine(BaseModel):
+    batch_code: str
+    counted_kg: Decimal = Field(..., ge=0, max_digits=12, decimal_places=3)
+    bag_count: Optional[int] = Field(default=None, ge=0)
+
+
+class StockCount(BaseModel):
+    client_ref: str = Field(..., min_length=8, max_length=80)
+    lines: List[CountLine] = Field(..., min_length=1, max_length=1000)
+    note: Optional[str] = Field(default=None, max_length=300)
+    recorded_by: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.post("/stock-count")
+async def stock_count(body: StockCount, db: AsyncSession = Depends(get_db_session)):
+    """Physical count: set each batch to the counted weight; differences are logged."""
+    if await already(db, f"{body.client_ref}-0"):
+        return {"status": "already recorded"}
+    out = []
+    for i, line in enumerate(body.lines):
+        b = await lock_batch(db, line.batch_code)
+        if b["status"] != "IN_STOCK":
+            raise HTTPException(status_code=409, detail=f"{line.batch_code} is no longer in stock.")
+        diff = (line.counted_kg - Decimal(b["kg"])).quantize(KG)
+        await db.execute(text("""
+            UPDATE stock_batches SET kg = CAST(:kg AS numeric), bag_count = COALESCE(CAST(:bags AS int), bag_count),
+                   status = CASE WHEN CAST(:kg AS numeric) = 0 THEN 'USED' ELSE status END
+            WHERE id = :id
+        """), {"kg": line.counted_kg, "bags": line.bag_count, "id": b["id"]})
+        await log(db, batch_id=b["id"], kind="STOCK_COUNT", kg_change=diff, kg_after=line.counted_kg, bags=line.bag_count,
+                  note=body.note, by=body.recorded_by, cref=f"{body.client_ref}-{i}")
+        out.append({"batch_code": line.batch_code, "book_kg": float(b["kg"]), "counted_kg": float(line.counted_kg),
+                    "difference_kg": float(diff)})
+    await db.commit()
+    return {"status": "counted", "lines": out,
+            "total_difference_kg": round(sum(x["difference_kg"] for x in out), 3)}

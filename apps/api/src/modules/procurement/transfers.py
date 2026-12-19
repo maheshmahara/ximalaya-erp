@@ -307,13 +307,20 @@ async def receive(consignment_id: UUID, body: ReceiveIn, db: AsyncSession = Depe
         wkg = sum((w for w, _ in ms), Decimal("0"))
         moist = (sum((w * m for w, m in ms), Decimal("0")) / wkg).quantize(Decimal("0.1")) if wkg > 0 else None
         bid = (await db.execute(text("""
-            INSERT INTO stock_batches (code, kind, product, location_id, consignment_id, kg, moisture_pct, created_at)
-            VALUES (:code, :kind, :p, :loc, :c, :kg, :m, :at) RETURNING id
+            INSERT INTO stock_batches (code, kind, product, location_id, consignment_id, kg, moisture_pct, created_at,
+                                       last_moisture_pct, last_checked_at)
+            VALUES (:code, :kind, :p, :loc, :c, :kg, :m, :at, :m, CASE WHEN CAST(:m AS numeric) IS NULL THEN NULL ELSE CAST(:at AS timestamptz) END)
+            RETURNING id
         """), {"code": code, "kind": kind, "p": product, "loc": c["to_location_id"], "c": consignment_id,
                "kg": kg, "m": moist, "at": now})).scalar()
         for lot_id, w, _ in parts:
             await db.execute(text("INSERT INTO stock_batch_sources (batch_id, intake_lot_id, kg) VALUES (:b, :l, :kg)"),
                              {"b": bid, "l": lot_id, "kg": w})
+        await db.execute(text("""
+            INSERT INTO stock_movements (batch_id, kind, kg_change, kg_after, moisture_pct, note, recorded_by, at, client_ref)
+            VALUES (:b, 'RECEIPT', :kg, :kg, :m, :note, :by, :at, :cref)
+        """), {"b": bid, "kg": kg, "m": moist, "note": f"Received from {c['code']}", "by": body.received_by,
+               "at": now, "cref": f"receipt-{bid}"})
         batches.append({"code": code, "kind": kind, "product": product, "kg": float(kg),
                         "moisture_pct": float(moist) if moist is not None else None, "deliveries": len(parts)})
 

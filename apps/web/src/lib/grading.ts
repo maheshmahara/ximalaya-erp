@@ -35,17 +35,17 @@ export function gradeDry(i: DryGradeInput): GradeResult {
   const rule = DRY_RULES[i.variety];
   if (!rule) return priceUngraded(i.baseRate);
   if (inRange(i.moisturePct, rule.moistA) && i.defectPct <= rule.defectA) {
-    return { grade: 'GRADE_A', ratePerKg: round2(i.baseRate), overdue: false, reason: 'Full day rate' };
+    return { grade: 'GRADE_A', ratePerKg: round2(i.baseRate), overdue: false, reason: 'Moisture and defects within Grade A limits' };
   }
   if (inRange(i.moisturePct, rule.moistB) && i.defectPct <= rule.defectB) {
-    return { grade: 'GRADE_B', ratePerKg: round2(i.baseRate * 0.9), overdue: false, reason: '90% of day rate' };
+    return { grade: 'GRADE_B', ratePerKg: round2(i.baseRate * 0.9), overdue: false, reason: 'Within Grade B limits' };
   }
   const wet = i.moisturePct > rule.moistB[1];
   return {
     grade: 'GRADE_C',
     ratePerKg: round2(i.baseRate * 0.75),
     overdue: false,
-    reason: wet ? '75% of day rate · too wet, needs re-drying' : '75% of day rate',
+    reason: wet ? 'Too wet, needs re-drying' : 'Below Grade B limits',
   };
 }
 
@@ -72,22 +72,22 @@ export const PULP_DEADLINE_HOURS = 8;
 export function gradeCherry(i: GradeInput): GradeResult {
   const overdue = i.hoursSincePicking > PULP_DEADLINE_HOURS;
   if (!overdue && i.brix >= 18 && i.floatersPct <= 5 && i.defectPct <= 3) {
-    return { grade: 'GRADE_A', ratePerKg: round2(i.baseRate + GRADE_A_BONUS), overdue, reason: `Base + रु ${GRADE_A_BONUS} bonus` };
+    return { grade: 'GRADE_A', ratePerKg: round2(i.baseRate + GRADE_A_BONUS), overdue, reason: 'Top quality, delivered in time' };
   }
   if (i.brix >= 15 && i.floatersPct <= 12) {
     return {
       grade: 'GRADE_B',
       ratePerKg: round2(i.baseRate * 0.9),
       overdue,
-      reason: overdue ? 'Over 8 hours since picking: 90% of base' : '90% of base rate',
+      reason: overdue ? 'Over 8 hours since picking' : 'Within Grade B limits',
     };
   }
-  return { grade: 'GRADE_C', ratePerKg: round2(i.baseRate * 0.75), overdue, reason: '75% of base rate' };
+  return { grade: 'GRADE_C', ratePerKg: round2(i.baseRate * 0.75), overdue, reason: 'Below Grade B limits' };
 }
 
 /** Dry cherry, parchment and green bean: paid at the day's rate for that product, graded later at the store. */
 export function priceUngraded(baseRate: number): GradeResult {
-  return { grade: 'UNGRADED', ratePerKg: round2(baseRate), overdue: false, reason: 'Day rate for this product' };
+  return { grade: 'UNGRADED', ratePerKg: round2(baseRate), overdue: false, reason: 'Not graded' };
 }
 
 export const GRADE_LABEL: Record<Grade, string> = {

@@ -102,6 +102,11 @@ class ProcurementEngine:
             status_tag = "DELAYED_TRANSIT_COMMERCIAL"
 
         net_kg = (req.gross_weight_kg - req.tare_weight_kg).quantize(Decimal("0.001"))
+        grade_rate = final_rate  # what the grade rules alone would pay (kept for comparison)
+        rate_basis = "GRADE"
+        if req.agreed_rate_npr is not None:
+            final_rate = req.agreed_rate_npr.quantize(Decimal("0.01"))
+            rate_basis = "NEGOTIATED"
         total_payout_npr = (net_kg * final_rate).quantize(Decimal("0.01"))
 
         count_query = text("SELECT COUNT(*) FROM intake_lots WHERE master_lot_code LIKE :pattern")
@@ -113,12 +118,12 @@ class ProcurementEngine:
                 master_lot_code, entity_id, supplier_id, plot_id, raw_variety,
                 harvest_timestamp, intake_timestamp, gross_weight_kg, tare_weight_kg,
                 brix_reading, floaters_pct, defect_pct, assigned_grade, rate_per_kg_npr, status, client_ref,
-                moisture_pct, moisture_readings
+                moisture_pct, moisture_readings, rate_basis, grade_rate_npr
             ) VALUES (
                 :lot_code, :entity_id, :supp_id, :plot_id, :raw_variety,
                 :harvest_ts, :intake_ts, :gross_kg, :tare_kg,
                 :brix, :floaters, :defects, :grade, :rate, :status, :client_ref,
-                :moisture_pct, CAST(:moisture_readings AS jsonb)
+                :moisture_pct, CAST(:moisture_readings AS jsonb), :rate_basis, :grade_rate
             ) RETURNING id;
         """)
 
@@ -130,6 +135,8 @@ class ProcurementEngine:
             "grade": assigned_grade, "rate": final_rate, "status": status_tag,
             "client_ref": req.idempotency_key,
             "moisture_pct": moisture_pct,
+            "rate_basis": rate_basis,
+            "grade_rate": grade_rate,
             "moisture_readings": json.dumps([float(m) for m in readings]) if readings else None,
         })
         lot_id = result.scalar()

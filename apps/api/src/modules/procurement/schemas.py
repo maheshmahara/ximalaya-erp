@@ -53,6 +53,9 @@ class IntakeCreateRequest(BaseModel):
     floaters_pct: Decimal = Field(..., max_digits=5, decimal_places=2, ge=0)
     defect_pct: Decimal = Field(..., max_digits=5, decimal_places=2, ge=0)
     base_rate_npr: Decimal = Field(..., max_digits=14, decimal_places=2, ge=0)
+    # Rate bargained with the farmer / collector at the field. When given, this is what is paid;
+    # the grade is still recorded as quality information.
+    agreed_rate_npr: Optional[Decimal] = Field(default=None, max_digits=14, decimal_places=2, gt=0, le=100000)
     # M1 meter moisture readings (%), required for dry cherry, parchment and green bean
     moisture_readings: Optional[List[Decimal]] = Field(default=None, max_length=20)
 

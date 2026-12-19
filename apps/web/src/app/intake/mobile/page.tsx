@@ -88,6 +88,8 @@ const GRADE_STYLE: Record<Grade, string> = {
 
 // Base rate is kept per product: red cherry, dry cherry, parchment and green bean are priced very differently.
 const rateKey = (variety: string) => (variety === 'RED_CHERRY' ? 'xcc_base_rate' : `xcc_base_rate_${variety}`);
+// The rate is bargained with each farmer / collector at the field: remember the last agreed one per farmer and product.
+const farmerRateKey = (supplierId: string, variety: string) => `xcc_rate_${supplierId}_${variety}`;
 
 // ---------- small UI pieces ----------
 
@@ -471,7 +473,9 @@ export default function FieldIntakePage() {
   const [defects, setDefects] = useState(1);
   const [moist, setMoist] = useState<number[]>([]); // M1 meter readings
   const [moistInput, setMoistInput] = useState('');
-  const [baseRate, setBaseRate] = useState(100);
+  const [rateInput, setRateInput] = useState(''); // agreed rate रु/kg, typed at the field
+  const [rateHint, setRateHint] = useState<string | null>(null);
+  const agreedRate = parseFloat(rateInput) || 0;
   const [signature, setSignature] = useState<string | null>(null);
   const [saved, setSaved] = useState<IntakeRecord | null>(null);
 
@@ -485,9 +489,9 @@ export default function FieldIntakePage() {
   const g = useMemo(
     () =>
       isRed
-        ? gradeCherry({ hoursSincePicking: hours, brix, floatersPct: floaters, defectPct: defects, baseRate })
-        : gradeDry({ variety, moisturePct: moistAvg, defectPct: defects, baseRate }),
-    [isRed, variety, hours, brix, floaters, defects, moistAvg, baseRate]
+        ? gradeCherry({ hoursSincePicking: hours, brix, floatersPct: floaters, defectPct: defects, baseRate: agreedRate })
+        : gradeDry({ variety, moisturePct: moistAvg, defectPct: defects, baseRate: agreedRate }),
+    [isRed, variety, hours, brix, floaters, defects, moistAvg, agreedRate]
   );
 
   function addMoisture() {
@@ -496,7 +500,8 @@ export default function FieldIntakePage() {
     setMoist((m) => [...m, r(v, 1)]);
     setMoistInput('');
   }
-  const payout = r(net * g.ratePerKg, 2);
+  // Grade is a quality record; the farmer is paid the rate agreed at the field.
+  const payout = r(net * agreedRate, 2);
   const waiting = records.filter((x) => x.syncStatus === 'PENDING').length;
   const failed = records.filter((x) => x.syncStatus === 'FAILED').length;
 
@@ -552,6 +557,7 @@ export default function FieldIntakePage() {
               defect_pct: r(item.defectPct ?? 0, 2),
               moisture_readings: item.moistureReadings?.length ? item.moistureReadings : null,
               base_rate_npr: r(item.baseRatePerKg, 2),
+              agreed_rate_npr: r(item.ratePerKg ?? item.baseRatePerKg, 2), // bargained at the field: this is what is paid
             }),
           });
         } catch {
@@ -626,11 +632,16 @@ export default function FieldIntakePage() {
       .slice(0, 8);
   }, [query, suppliers]);
 
-  const canNext = [!!farmer, net > 0, isRed || moist.length >= MIN_MOISTURE_READINGS, !!signature][step];
+  const canNext = [!!farmer, net > 0, isRed || moist.length >= MIN_MOISTURE_READINGS, !!signature && agreedRate > 0][step];
 
+  // Pre-fill the rate this farmer got last time for this product (else the last rate used for the product).
   useEffect(() => {
-    setBaseRate(readCache<number>(rateKey(variety), 100));
-  }, [variety]);
+    const own = farmer ? readCache<number | null>(farmerRateKey(farmer.id, variety), null) : null;
+    const last = readCache<number | null>(rateKey(variety), null);
+    const v = own ?? last;
+    setRateInput(v ? String(v) : '');
+    setRateHint(own ? `Last agreed with ${farmer?.full_name.split(' ')[0]}: रु ${own}/kg` : last ? `Last rate used: रु ${last}/kg` : null);
+  }, [farmer, variety]);
 
   function resetForNext() {
     setStep(0);
@@ -670,15 +681,17 @@ export default function FieldIntakePage() {
       defectPct: defects,
       moistureReadings: isRed ? undefined : moist,
       moisturePct: isRed ? undefined : moistAvg,
-      baseRatePerKg: baseRate,
-      premiumPerKg: g.grade === 'GRADE_A' ? 8 : 0,
+      baseRatePerKg: agreedRate,
+      premiumPerKg: 0,
       grade: g.grade,
-      ratePerKg: g.ratePerKg,
+      ratePerKg: agreedRate,
       totalPayoutRs: payout,
       signaturePng: signature,
       syncStatus: 'PENDING',
     };
     await saveOfflineIntake(rec);
+    writeCache(farmerRateKey(farmer.id, variety), agreedRate);
+    writeCache(rateKey(variety), agreedRate);
     setSaved(rec);
     await loadRecords();
     if (navigator.onLine) sync();
@@ -1049,14 +1062,12 @@ export default function FieldIntakePage() {
                 <div className="font-display text-2xl">{GRADE_LABEL[g.grade]}</div>
                 <div className="text-sm opacity-80">{g.reason}</div>
               </div>
-              <div className="tabular font-display text-2xl">
-                {rs(g.ratePerKg)}
-                <span className="text-sm"> /kg</span>
-              </div>
+              <div className="text-right text-xs opacity-80">Quality record</div>
             </div>
             <p className="text-xs text-muted">
               Grade A: Brix 18 or more, floaters 5% or less, defects 3% or less, within {PULP_DEADLINE_HOURS} hours.
-              Grade B: Brix 15+, floaters up to 12%. Otherwise Grade C.
+              Grade B: Brix 15+, floaters up to 12%. Otherwise Grade C. The grade is recorded for quality; the price is
+              the rate agreed with the farmer on the next step.
             </p>
           </div>
         )}
@@ -1114,10 +1125,7 @@ export default function FieldIntakePage() {
                   <div className="font-display text-2xl">{GRADE_LABEL[g.grade]}</div>
                   <div className="text-sm opacity-80">{g.reason}</div>
                 </div>
-                <div className="tabular font-display text-2xl">
-                  {rs(g.ratePerKg)}
-                  <span className="text-sm"> /kg</span>
-                </div>
+                <div className="text-right text-xs opacity-80">Quality record</div>
               </div>
             ) : (
               <p className="glass rounded-2xl px-5 py-4 text-sm text-muted">
@@ -1127,8 +1135,9 @@ export default function FieldIntakePage() {
             {DRY_RULES[variety] && (
               <p className="text-xs text-muted">
                 Grade A: moisture {DRY_RULES[variety].moistA[0]}–{DRY_RULES[variety].moistA[1]}%, defects{' '}
-                {DRY_RULES[variety].defectA}% or less (full day rate). Grade B: moisture {DRY_RULES[variety].moistB[0]}–
-                {DRY_RULES[variety].moistB[1]}%, defects up to {DRY_RULES[variety].defectB}% (90%). Otherwise Grade C (75%).
+                {DRY_RULES[variety].defectA}% or less. Grade B: moisture {DRY_RULES[variety].moistB[0]}–
+                {DRY_RULES[variety].moistB[1]}%, defects up to {DRY_RULES[variety].defectB}%. Otherwise Grade C. The grade is
+                recorded for quality; the price is the rate agreed with the farmer on the next step.
               </p>
             )}
           </div>
@@ -1158,27 +1167,29 @@ export default function FieldIntakePage() {
                       : `${GRADE_LABEL[g.grade]} · moisture ${moistAvg}% · defects ${defects}%`}
                   </dd>
                 </div>
-                <div className="flex items-center justify-between">
-                  <dt className="text-muted">{isRed ? 'Base rate today' : `${VARIETIES.find((v) => v.value === variety)?.label} rate today`}</dt>
-                  <dd className="flex items-center gap-1">
-                    <span className="text-muted">रु</span>
-                    <input
-                      inputMode="decimal"
-                      value={baseRate}
-                      onChange={(e) => {
-                        const v = parseFloat(e.target.value) || 0;
-                        setBaseRate(v);
-                        writeCache(rateKey(variety), v);
-                      }}
-                      className="tabular h-9 w-20 rounded-lg border border-white/80 bg-white/70 text-right text-ink focus:border-gold focus:outline-none"
-                    />
-                  </dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted">Rate for this lot</dt>
-                  <dd className="tabular text-ink">{rs(g.ratePerKg)} /kg</dd>
-                </div>
               </dl>
+              {/* Agreed rate: bargained with the farmer / collector at the field */}
+              <label className="mt-4 block rounded-2xl border border-gold/40 bg-white/70 p-4">
+                <span className="flex items-baseline justify-between">
+                  <span className="text-sm font-semibold text-ink">Agreed rate</span>
+                  <span className="text-xs text-muted">रु per kg {productLabel.toLowerCase()}</span>
+                </span>
+                <span className="mt-2 flex items-center gap-2">
+                  <span className="font-display text-3xl text-muted">रु</span>
+                  <input
+                    inputMode="decimal"
+                    value={rateInput}
+                    onChange={(e) => setRateInput(e.target.value.replace(/[^0-9.]/g, ''))}
+                    placeholder="0"
+                    aria-label="Agreed rate in rupees per kg"
+                    className="tabular h-16 w-full min-w-0 rounded-xl border border-white/80 bg-white px-4 font-display text-4xl text-ink focus:border-gold focus:outline-none"
+                  />
+                  <span className="text-lg text-muted">/kg</span>
+                </span>
+                <span className="mt-2 block text-xs text-muted">
+                  {agreedRate > 0 ? rateHint ?? 'Rate agreed with the farmer at the field.' : 'Enter the rate you agreed with the farmer.'}
+                </span>
+              </label>
               <div className="mt-4 flex items-baseline justify-between border-t border-gold/25 pt-4">
                 <span className="text-ink">Pay the farmer</span>
                 <span className="tabular font-display text-4xl text-gold-deep">{rs(payout)}</span>

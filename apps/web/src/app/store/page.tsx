@@ -2,6 +2,15 @@
 
 import Link from 'next/link';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import FloorMap, { Cell, MapPosition } from '@/components/store/FloorMap';
+import { printBatchLabels } from '@/lib/storeLabel';
+
+const PRODUCT_IMG: Record<string, string> = {
+  RED_CHERRY: '/products/red-cherry.png',
+  DRY_CHERRY: '/products/dry-cherry.png',
+  PARCHMENT: '/products/parchment.png',
+  GREEN_BEANS: '/products/green-bean.png',
+};
 
 /* ------------------------------------------------------------------ types */
 
@@ -28,15 +37,7 @@ interface Batch {
   deliveries: number;
   farmers: number;
 }
-interface Position {
-  id: string;
-  code: string;
-  label: string | null;
-  capacity_kg: number | null;
-  active: boolean;
-  kg: number;
-  batches: number;
-}
+type Position = MapPosition;
 interface Overview {
   location_id: string;
   stores: { id: string; name: string }[];
@@ -219,6 +220,13 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
           <Chip on={action === 'adjust'} onClick={() => setAction('adjust')}>
             Adjust weight
           </Chip>
+          <button
+            type="button"
+            onClick={() => printBatchLabels({ ...b, farmers: b.farmers })}
+            className="min-h-10 rounded-full border border-gold/50 bg-white/70 px-4 text-sm text-gold-deep"
+          >
+            Print labels{b.bag_count ? ` (${b.bag_count})` : ''}
+          </button>
         </div>
 
         {action === 'place' && (
@@ -427,7 +435,7 @@ function StockCount({ batches, onDone, onCancel }: { batches: Batch[]; onDone: (
   }
 
   return (
-    <section className="mt-4 rounded-2xl border border-gold/40 bg-paper p-5">
+    <section className="glass mt-4 rounded-2xl p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 className="font-display text-xl text-ink">Stock count</h2>
         <button type="button" onClick={onCancel} className="text-sm text-muted underline">
@@ -506,6 +514,9 @@ export default function CentralStorePage() {
   const [open, setOpen] = useState<string | null>(null);
   const [counting, setCounting] = useState(false);
   const [newPos, setNewPos] = useState({ code: '', label: '', cap: '' });
+  const [editMap, setEditMap] = useState(false);
+  const [layout, setLayout] = useState<Cell[] | null>(null);
+  const [mapPos, setMapPos] = useState<Position | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -527,6 +538,18 @@ export default function CentralStorePage() {
     load();
   }
 
+  async function saveLayout() {
+    if (!layout) return setEditMap(false);
+    try {
+      await api('/api/procurement/store/layout', { method: 'PUT', body: JSON.stringify({ positions: layout }) });
+      setLayout(null);
+      setEditMap(false);
+      done('Floor layout saved.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+    }
+  }
+
   async function addPosition() {
     try {
       await api('/api/procurement/store/positions', {
@@ -544,18 +567,30 @@ export default function CentralStorePage() {
     if (!o) return new Set<string>();
     return new Set([...o.alerts.redry, ...o.alerts.watch, ...o.alerts.check_due, ...o.alerts.unplaced]);
   }, [o]);
-  const rows = (o?.batches ?? []).filter((b) => (!product || b.product === product) && (view === 'all' || attention.has(b.code)));
+  const rows = (o?.batches ?? []).filter(
+    (b) => (!product || b.product === product) && (view === 'all' || attention.has(b.code)) && (!mapPos || b.position_id === mapPos.id),
+  );
 
   return (
+    <div className="xi-stage min-h-screen">
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="glass-night relative overflow-hidden rounded-3xl px-6 py-5">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/brand/ximalaya-mark.png" alt="" aria-hidden className="pointer-events-none absolute -bottom-8 -right-6 w-64 opacity-[0.16]" />
+        <div className="relative flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl text-ink">Central store</h1>
-          <p className="mt-1 text-sm text-muted">Coffee in store, where it sits, its moisture and every change to it</p>
+          <div className="text-[11px] uppercase tracking-[0.22em] text-night-muted">Ximalaya · Central store</div>
+          <h1 className="gold-text mt-1 font-display text-4xl">Central store</h1>
+          <p className="mt-1 text-sm text-night-text">
+            {o ? `${kg(o.total_kg)} in ${plural(o.batches.length, 'batch', 'batches')}` : 'Coffee in store, where it sits and its moisture'}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link href="/store/tablet" className="inline-flex min-h-11 items-center rounded-xl border border-gold/50 bg-white/5 px-4 text-sm text-gold-bright">
+            Tablet mode
+          </Link>
           {o && o.stores.length > 1 && (
-            <select value={o.location_id} onChange={(e) => setStoreId(e.target.value)} className="h-11 rounded-xl border border-line bg-paper px-3 text-sm">
+            <select value={o.location_id} onChange={(e) => setStoreId(e.target.value)} className="h-11 rounded-xl border border-white/20 bg-night-2 px-3 text-sm text-night-text">
               {o.stores.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -563,12 +598,13 @@ export default function CentralStorePage() {
               ))}
             </select>
           )}
-          <Link href="/procurement/transfers" className="inline-flex min-h-11 items-center rounded-xl border border-line bg-paper px-4 text-sm text-ink">
+          <Link href="/procurement/transfers" className="inline-flex min-h-11 items-center rounded-xl border border-white/20 bg-white/5 px-4 text-sm text-night-text">
             Receive a truck
           </Link>
-          <button type="button" onClick={() => setCounting(true)} disabled={!o?.batches.length} className="min-h-11 rounded-xl bg-roast px-4 text-sm font-semibold text-cream disabled:opacity-40">
+          <button type="button" onClick={() => setCounting(true)} disabled={!o?.batches.length} className="gold-fill min-h-11 rounded-xl px-4 text-sm font-semibold disabled:opacity-40">
             Stock count
           </button>
+        </div>
         </div>
       </div>
 
@@ -585,23 +621,30 @@ export default function CentralStorePage() {
       {o && (
         <>
           {/* Stock by product */}
-          <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <div className="rounded-2xl border border-line bg-paper p-4 sm:p-5">
-              <div className="text-sm text-muted">In store</div>
-              <div className="tabular mt-2 font-display text-2xl text-ink sm:text-3xl">{kg(o.total_kg)}</div>
-              <div className="mt-1 text-xs text-muted">{plural(o.batches.length, 'batch', 'batches')}</div>
-            </div>
+          <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {o.by_product.map((p) => (
-              <div key={p.product} className="rounded-2xl border border-line bg-paper p-4 sm:p-5">
-                <div className="text-sm text-muted">
-                  <Product p={p.product} />
-                </div>
-                <div className="tabular mt-2 font-display text-2xl text-ink">{kg(p.kg)}</div>
-                <div className="mt-1 text-xs text-muted">
-                  {plural(p.batches, 'batch', 'batches')}
-                  {p.bags ? ` · ${p.bags} bags` : ''}
-                </div>
-              </div>
+              <button
+                key={p.product}
+                type="button"
+                onClick={() => setProduct(product === p.product ? null : p.product)}
+                aria-pressed={product === p.product}
+                className={`glass flex items-center gap-3 rounded-2xl p-4 text-left transition ${product === p.product ? 'ring-2 ring-gold' : ''}`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={PRODUCT_IMG[p.product]}
+                  alt=""
+                  className="h-14 w-14 shrink-0 rounded-full object-cover shadow-[0_0_0_3px_#fff,0_6px_14px_-6px_rgba(60,40,10,0.5)]"
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm text-muted">{PRODUCTS[p.product]?.label ?? p.product}</span>
+                  <span className="tabular block font-display text-2xl text-ink">{kg(p.kg)}</span>
+                  <span className="block text-xs text-muted">
+                    {plural(p.batches, 'batch', 'batches')}
+                    {p.bags ? ` · ${p.bags} bags` : ''}
+                  </span>
+                </span>
+              </button>
             ))}
           </div>
 
@@ -615,55 +658,78 @@ export default function CentralStorePage() {
                 <span className="rounded-full bg-honey-soft px-3 py-1.5 text-honey">{plural(o.alerts.watch.length, 'batch', 'batches')} near the moisture limit</span>
               )}
               {o.alerts.check_due.length > 0 && (
-                <span className="rounded-full bg-cream px-3 py-1.5 text-ink ring-1 ring-line">
+                <span className="rounded-full bg-white/70 px-3 py-1.5 text-ink ring-1 ring-white/80">
                   {plural(o.alerts.check_due.length, 'batch', 'batches')} not checked for 14+ days
                 </span>
               )}
               {o.alerts.unplaced.length > 0 && (
-                <span className="rounded-full bg-cream px-3 py-1.5 text-ink ring-1 ring-line">{plural(o.alerts.unplaced.length, 'batch', 'batches')} not placed yet</span>
+                <span className="rounded-full bg-white/70 px-3 py-1.5 text-ink ring-1 ring-white/80">{plural(o.alerts.unplaced.length, 'batch', 'batches')} not placed yet</span>
               )}
             </div>
           )}
 
           {counting && <StockCount batches={o.batches} onDone={done} onCancel={() => setCounting(false)} />}
 
-          {/* Positions */}
-          <section className="mt-5 rounded-2xl border border-line bg-paper p-5">
-            <h2 className="font-display text-xl text-ink">Positions</h2>
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-              {o.positions.map((p) => {
-                const pct = p.capacity_kg ? Math.min(100, (p.kg / p.capacity_kg) * 100) : null;
-                return (
-                  <div key={p.id} className={`rounded-xl border px-3 py-2 ${p.active ? 'border-line' : 'border-dashed border-line opacity-60'}`}>
-                    <div className="flex items-baseline justify-between">
-                      <span className="font-semibold text-ink">{p.code}</span>
-                      <span className="text-xs text-muted">{p.batches}</span>
-                    </div>
-                    {p.label && <div className="truncate text-xs text-muted">{p.label}</div>}
-                    <div className="tabular mt-1 text-sm text-ink">{kg(p.kg)}</div>
-                    {pct != null && (
-                      <div className="mt-1 h-1.5 rounded-full bg-cream">
-                        <div className={`h-1.5 rounded-full ${pct > 90 ? 'bg-cherry' : 'bg-gold'}`} style={{ width: `${pct}%` }} />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+          {/* Store floor */}
+          <section className="glass mt-5 rounded-2xl p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-display text-xl text-ink">Store floor</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                {mapPos && !editMap && (
+                  <button type="button" onClick={() => setMapPos(null)} className="text-sm text-gold-deep underline">
+                    Showing {mapPos.code} · show all
+                  </button>
+                )}
+                {editMap ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditMap(false);
+                        setLayout(null);
+                        load();
+                      }}
+                      className="min-h-10 rounded-xl border border-line bg-white/70 px-3 text-sm text-ink"
+                    >
+                      Cancel
+                    </button>
+                    <button type="button" onClick={saveLayout} className="gold-fill min-h-10 rounded-xl px-4 text-sm font-semibold">
+                      Save layout
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" onClick={() => { setEditMap(true); setMapPos(null); }} className="min-h-10 rounded-xl border border-gold/50 bg-white/70 px-3 text-sm text-gold-deep">
+                    Edit layout
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-              <input value={newPos.code} onChange={(e) => setNewPos({ ...newPos, code: e.target.value.slice(0, 24) })} placeholder="Code, e.g. A-1" className="h-10 w-32 rounded-lg border border-line px-2" />
-              <input value={newPos.label} onChange={(e) => setNewPos({ ...newPos, label: e.target.value.slice(0, 80) })} placeholder="Label (optional)" className="h-10 flex-1 rounded-lg border border-line px-2" />
-              <input inputMode="decimal" value={newPos.cap} onChange={(e) => setNewPos({ ...newPos, cap: e.target.value.replace(/[^0-9.]/g, '') })} placeholder="Capacity kg" className="h-10 w-32 rounded-lg border border-line px-2" />
-              <button type="button" disabled={!newPos.code.trim()} onClick={addPosition} className="min-h-10 rounded-lg bg-roast px-3 text-sm text-cream disabled:opacity-40">
-                Add position
-              </button>
+            <div className="mt-3">
+              <FloorMap
+                positions={o.positions}
+                mode={editMap ? 'edit' : 'view'}
+                selectedId={mapPos?.id}
+                highlightProduct={product}
+                onSelect={(p) => setMapPos(p as Position | null)}
+                onLayoutChange={setLayout}
+              />
             </div>
+            {editMap && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gold/25 pt-3">
+                <input value={newPos.code} onChange={(e) => setNewPos({ ...newPos, code: e.target.value.slice(0, 24) })} placeholder="New position, e.g. A-3" className="h-10 w-40 rounded-lg border border-white/80 bg-white/80 px-2" />
+                <input value={newPos.label} onChange={(e) => setNewPos({ ...newPos, label: e.target.value.slice(0, 80) })} placeholder="Label (optional)" className="h-10 flex-1 rounded-lg border border-white/80 bg-white/80 px-2" />
+                <input inputMode="decimal" value={newPos.cap} onChange={(e) => setNewPos({ ...newPos, cap: e.target.value.replace(/[^0-9.]/g, '') })} placeholder="Capacity kg" className="h-10 w-32 rounded-lg border border-white/80 bg-white/80 px-2" />
+                <button type="button" disabled={!newPos.code.trim()} onClick={addPosition} className="min-h-10 rounded-lg bg-roast px-3 text-sm text-cream disabled:opacity-40">
+                  Add position
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Batches */}
-          <section className="mt-5 rounded-2xl border border-line bg-paper p-5">
+          <section className="glass mt-5 rounded-2xl p-5">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="mr-2 font-display text-xl text-ink">Batches</h2>
+              <h2 className="mr-2 font-display text-xl text-ink">Batches{mapPos ? ` in ${mapPos.code}` : ''}</h2>
               <Chip on={view === 'all'} onClick={() => setView('all')}>
                 All
               </Chip>
@@ -763,6 +829,7 @@ export default function CentralStorePage() {
           </section>
         </>
       )}
+    </div>
     </div>
   );
 }

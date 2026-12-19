@@ -117,6 +117,20 @@ def batch_json(r) -> dict:
     }
 
 
+def _mix(bs):
+    out = {}
+    for b in bs:
+        x = out.setdefault(b["product"], {"product": b["product"], "kg": 0.0, "bags": 0})
+        x["kg"] = round(x["kg"] + b["kg"], 3)
+        x["bags"] += b["bag_count"] or 0
+    return sorted(out.values(), key=lambda x: -x["kg"])
+
+
+def _worst(bs):
+    flags = {b["moisture_flag"] for b in bs}
+    return "REDRY" if "REDRY" in flags else "WATCH" if "WATCH" in flags else ("DUE" if any(b["check_due"] for b in bs) else None)
+
+
 @router.get("/overview")
 async def overview(location_id: Optional[UUID] = None, db: AsyncSession = Depends(get_db_session)):
     loc = await default_store(db, location_id)
@@ -129,7 +143,7 @@ async def overview(location_id: Optional[UUID] = None, db: AsyncSession = Depend
         p["batches"] += 1
         p["bags"] += b["bag_count"] or 0
     positions = (await db.execute(text("""
-        SELECT p.id, p.code, p.label, p.capacity_kg, p.active,
+        SELECT p.id, p.code, p.label, p.capacity_kg, p.active, p.grid_row, p.grid_col, p.zone,
                COALESCE(SUM(b.kg) FILTER (WHERE b.status = 'IN_STOCK'), 0) AS kg,
                COUNT(b.id) FILTER (WHERE b.status = 'IN_STOCK') AS batches
         FROM store_positions p LEFT JOIN stock_batches b ON b.position_id = p.id
@@ -149,7 +163,12 @@ async def overview(location_id: Optional[UUID] = None, db: AsyncSession = Depend
         },
         "positions": [{"id": str(p["id"]), "code": p["code"], "label": p["label"], "active": p["active"],
                        "capacity_kg": float(p["capacity_kg"]) if p["capacity_kg"] is not None else None,
-                       "kg": float(p["kg"]), "batches": p["batches"]} for p in positions],
+                       "kg": float(p["kg"]), "batches": p["batches"],
+                       "grid_row": p["grid_row"], "grid_col": p["grid_col"], "zone": p["zone"],
+                       # what is in it, for the floor map
+                       "products": _mix([b for b in batches if b["position_id"] == str(p["id"])]),
+                       "flag": _worst([b for b in batches if b["position_id"] == str(p["id"])])}
+                      for p in positions],
         "batches": batches,
         "limits": MOISTURE_LIMITS,
     }
@@ -190,6 +209,7 @@ class PositionIn(BaseModel):
     label: Optional[str] = Field(default=None, max_length=80)
     capacity_kg: Optional[Decimal] = Field(default=None, ge=0, max_digits=12, decimal_places=1)
     active: bool = True
+    zone: Optional[str] = Field(default=None, max_length=40)
 
 
 @router.post("/positions", status_code=201)
@@ -197,8 +217,10 @@ async def add_position(body: PositionIn, db: AsyncSession = Depends(get_db_sessi
     loc = await default_store(db, body.location_id)
     try:
         pid = (await db.execute(text("""
-            INSERT INTO store_positions (location_id, code, label, capacity_kg, active) VALUES (:l, :c, :lb, :cap, :a) RETURNING id
-        """), {"l": loc, "c": body.code.strip().upper(), "lb": body.label, "cap": body.capacity_kg, "a": body.active})).scalar()
+            INSERT INTO store_positions (location_id, code, label, capacity_kg, active, zone)
+            VALUES (:l, :c, :lb, :cap, :a, :z) RETURNING id
+        """), {"l": loc, "c": body.code.strip().upper(), "lb": body.label, "cap": body.capacity_kg, "a": body.active,
+               "z": body.zone})).scalar()
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=409, detail="That position code already exists in this store.")
@@ -210,8 +232,10 @@ async def add_position(body: PositionIn, db: AsyncSession = Depends(get_db_sessi
 async def update_position(position_id: UUID, body: PositionIn, db: AsyncSession = Depends(get_db_session)):
     try:
         res = await db.execute(text("""
-            UPDATE store_positions SET code = :c, label = :lb, capacity_kg = :cap, active = :a WHERE id = :id RETURNING id
-        """), {"id": position_id, "c": body.code.strip().upper(), "lb": body.label, "cap": body.capacity_kg, "a": body.active})
+            UPDATE store_positions SET code = :c, label = :lb, capacity_kg = :cap, active = :a, zone = :z
+            WHERE id = :id RETURNING id
+        """), {"id": position_id, "c": body.code.strip().upper(), "lb": body.label, "cap": body.capacity_kg, "a": body.active,
+               "z": body.zone})
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=409, detail="That position code already exists in this store.")
@@ -219,6 +243,32 @@ async def update_position(position_id: UUID, body: PositionIn, db: AsyncSession 
         raise HTTPException(status_code=404, detail="Position not found.")
     await db.commit()
     return {"status": "updated"}
+
+
+class Cell(BaseModel):
+    id: UUID
+    row: Optional[int] = Field(default=None, ge=0, lt=50)
+    col: Optional[int] = Field(default=None, ge=0, lt=50)
+
+
+class LayoutIn(BaseModel):
+    positions: List[Cell] = Field(..., max_length=500)
+
+
+@router.put("/layout")
+async def save_layout(body: LayoutIn, db: AsyncSession = Depends(get_db_session)):
+    """Save where every position sits on the floor map (all at once, so swaps are allowed)."""
+    cells = [(c.row, c.col) for c in body.positions if c.row is not None and c.col is not None]
+    if len(cells) != len(set(cells)):
+        raise HTTPException(status_code=422, detail="Two positions are in the same square.")
+    ids = [str(c.id) for c in body.positions]
+    # clear first, then set, so positions can swap squares without hitting the unique index
+    await db.execute(text("UPDATE store_positions SET grid_row = NULL, grid_col = NULL WHERE id = ANY(CAST(:ids AS uuid[]))"), {"ids": ids})
+    for c in body.positions:
+        await db.execute(text("UPDATE store_positions SET grid_row = :r, grid_col = :c WHERE id = :id"),
+                         {"r": c.row, "c": c.col, "id": c.id})
+    await db.commit()
+    return {"status": "saved"}
 
 
 # --------------------------------------------------------------- actions

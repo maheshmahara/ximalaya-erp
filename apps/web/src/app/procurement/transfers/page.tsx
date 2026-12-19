@@ -167,7 +167,7 @@ function printManifest(c: Consignment) {
   </style></head><body>
     <div style="display:flex;justify-content:space-between;align-items:center">
       <div><h1>Delivery note ${esc(c.code)}</h1><div>Ximalaya Coffee</div></div>
-      <img src="/brand/ximalaya-logo.png" style="height:56px;background:#1e1d21;padding:6px;border-radius:6px">
+      <img src="${window.location.origin}/brand/ximalaya-logo.png" style="height:56px;background:#1e1d21;padding:6px;border-radius:6px">
     </div>
     <div class="meta">
       <div><b>From:</b> ${esc(c.from_name)}</div><div><b>To:</b> ${esc(c.to_name)}</div>

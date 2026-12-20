@@ -39,7 +39,7 @@ export function fillSlots(items: RackItem[], levels: number, bays: number, capac
   const put = (it: RackItem, start: number) => {
     let left = it.kg;
     // from the chosen compartment upwards, then any free space below it
-    const seq = [...order.keys()].slice(start).concat([...order.keys()].slice(0, start));
+    const seq = order.map((_, i) => (start + i) % order.length);
     for (const i of seq) {
       if (left <= 0.0001) break;
       const free = cap - order[i].kg;

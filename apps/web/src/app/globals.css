@@ -105,3 +105,23 @@ body {
   background-clip: text;
   color: transparent;
 }
+
+/* Box tags on the 3D store room (positioned by RackRoom3D) */
+.xi-rack-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(30, 29, 33, 0.8);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  will-change: transform;
+}
+.xi-rack-label b { font-weight: 700; }
+.xi-rack-label span { font-size: 10.5px; }
+.xi-rack-label i { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; }

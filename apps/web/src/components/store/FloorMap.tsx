@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Rack3D, { rackUnits } from './Rack3D';
+import { rackUnits } from './Rack3D';
+import RackRoom3D from './RackRoom3D';
 import { PRODUCT_COLOR } from './colors';
 
 export { PRODUCT_COLOR };
@@ -187,8 +188,9 @@ export default function FloorMap({
         <div className={`mb-3 grid gap-3 ${units.length > 1 ? 'lg:grid-cols-2' : ''}`}>
           {units.map((u) => (
             <div key={u.name} className={`overflow-hidden rounded-2xl bg-[#2c2a27] shadow-lg ${mode === 'edit' ? 'opacity-70' : ''}`}>
-              <div className={`mx-auto aspect-[8/5] ${compact ? 'max-w-lg' : 'max-w-3xl'}`}>
-                <Rack3D
+              <div>
+                <RackRoom3D
+                  height={compact ? 'h-[min(60vh,420px)]' : 'h-[min(70vh,560px)]'}
                   title={u.name}
                   boxes={u.boxes}
                   levels={u.levels}

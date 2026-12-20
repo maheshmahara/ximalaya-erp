@@ -7,6 +7,7 @@
  * Bags sit in each box in their product colour, and each box shows how full it is.
  */
 import { PRODUCT_COLOR } from './colors';
+import RackRoom3D from './RackRoom3D';
 
 export type RackFace = 'LEFT' | 'FRONT_A' | 'FRONT_B' | 'RIGHT';
 export interface RackBox {
@@ -274,8 +275,8 @@ export function BoxPicker({ positions, value, onChange, batchKg }: { positions: 
         <span className="font-semibold text-gold-bright">Tap a box on {unit.name}</span>
         <span className="text-night-muted">{sel ? `${sel.code} · ${Math.round(Math.max(0, free))} kg free` : 'No box chosen'}</span>
       </div>
-      <div className="mx-auto mt-1 aspect-[8/5] max-w-xl">
-        <Rack3D title={unit.name} boxes={unit.boxes} levels={unit.levels} selectedId={value} onBox={(b) => onChange(b.id)} />
+      <div className="mt-1 overflow-hidden rounded-xl">
+        <RackRoom3D title={unit.name} boxes={unit.boxes} levels={unit.levels} selectedId={value} onBox={(b) => onChange(b.id)} height="h-[min(55vh,400px)]" />
       </div>
       {sel && batchKg != null && batchKg > free + 0.001 && (
         <p className="px-1 text-sm text-[#e46a5e]">

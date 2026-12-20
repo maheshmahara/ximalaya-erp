@@ -186,7 +186,7 @@ export default function FloorMap({
       {units.length > 0 && (
         <div className={`mb-3 grid gap-3 ${units.length > 1 ? 'lg:grid-cols-2' : ''}`}>
           {units.map((u) => (
-            <div key={u.name} className={`glass-night rounded-2xl p-2 ${mode === 'edit' ? 'opacity-70' : ''}`}>
+            <div key={u.name} className={`overflow-hidden rounded-2xl bg-[#2c2a27] shadow-lg ${mode === 'edit' ? 'opacity-70' : ''}`}>
               <div className={`mx-auto aspect-[8/5] ${compact ? 'max-w-lg' : 'max-w-3xl'}`}>
                 <Rack3D
                   title={u.name}

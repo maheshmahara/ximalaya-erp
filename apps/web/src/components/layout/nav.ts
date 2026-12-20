@@ -61,7 +61,7 @@ export const NAV: NavGroup[] = [
 ];
 
 // Customer-facing QR pages render without the staff navigation.
-export const PUBLIC_PREFIXES = ["/lot/", "/t/"];
+export const PUBLIC_PREFIXES = ["/lot/", "/t/", "/cup/"];
 
 export function isActive(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";

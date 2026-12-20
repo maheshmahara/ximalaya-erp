@@ -12,6 +12,7 @@ const PRODUCT_IMG: Record<string, string> = {
   DRY_CHERRY: '/products/dry-cherry.png',
   PARCHMENT: '/products/parchment.png',
   GREEN_BEANS: '/products/green-bean.png',
+  ROASTED_BEANS: '/products/roasted-bean.png',
 };
 
 /* ------------------------------------------------------------------ types */
@@ -109,6 +110,7 @@ const PRODUCTS: Record<string, { label: string; color: string }> = {
   DRY_CHERRY: { label: 'Dry cherry', color: '#257de0' },
   PARCHMENT: { label: 'Parchment', color: '#e0a020' },
   GREEN_BEANS: { label: 'Green bean', color: '#2e8b57' },
+  ROASTED_BEANS: { label: 'Roasted', color: '#6b3e1e' },
 };
 const REASONS: { value: string; label: string }[] = [
   { value: 'DRYING_LOSS', label: 'Drying loss' },
@@ -326,6 +328,11 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
           {['RED_CHERRY', 'DRY_CHERRY', 'PARCHMENT'].includes(b.product) && (
             <Link href={`/milling?batch=${b.code}`} className="inline-flex min-h-10 items-center rounded-full bg-roast px-4 text-sm font-semibold text-gold-bright">
               {b.product === 'RED_CHERRY' ? 'Send to wet processing →' : 'Send to milling →'}
+            </Link>
+          )}
+          {b.product === 'GREEN_BEANS' && (
+            <Link href={`/roasting?batch=${b.code}`} className="inline-flex min-h-10 items-center rounded-full bg-roast px-4 text-sm font-semibold text-gold-bright">
+              Roast this →
             </Link>
           )}
         </div>

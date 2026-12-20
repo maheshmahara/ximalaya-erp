@@ -83,6 +83,7 @@ const PRODUCTS: Record<string, { label: string; color: string }> = {
   DRY_CHERRY: { label: 'Dry cherry', color: '#257de0' },
   PARCHMENT: { label: 'Parchment', color: '#e0a020' },
   GREEN_BEANS: { label: 'Green bean', color: '#2e8b57' },
+  ROASTED_BEANS: { label: 'Roasted', color: '#6b3e1e' },
 };
 const GRADE: Record<string, string> = {
   SCREEN_18: 'Screen 18+',

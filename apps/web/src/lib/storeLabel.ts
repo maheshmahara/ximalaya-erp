@@ -5,6 +5,7 @@ const PRODUCT_LABEL: Record<string, string> = {
   DRY_CHERRY: 'Dry cherry',
   PARCHMENT: 'Parchment',
   GREEN_BEANS: 'Green bean',
+  ROASTED_BEANS: 'Roasted coffee',
 };
 
 export interface LabelBatch {

@@ -22,6 +22,7 @@ const PRODUCT_LABEL: Record<string, string> = {
   DRY_CHERRY: 'Dry cherry',
   PARCHMENT: 'Parchment',
   GREEN_BEANS: 'Green bean',
+  ROASTED_BEANS: 'Roasted',
 };
 const PRODUCT_ORDER = ['RED_CHERRY', 'DRY_CHERRY', 'PARCHMENT', 'GREEN_BEANS'];
 // Destinations in the order coffee moves through the business; "Re-drying" and "Not planned" last

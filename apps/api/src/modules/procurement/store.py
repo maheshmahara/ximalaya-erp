@@ -35,7 +35,7 @@ DESTINATIONS = {
     "EXPORT": "Export", "SALE": "Local sale", "REDRY": "Re-drying", "HOLD": "Hold in store",
 }
 # Usual next step when nothing is planned yet (shown as a suggestion, never stored automatically)
-SUGGESTED_NEXT = {"RED_CHERRY": "WET_MILL", "DRY_CHERRY": "DRY_MILL", "PARCHMENT": "DRY_MILL", "GREEN_BEANS": "ROASTERY"}
+SUGGESTED_NEXT = {"RED_CHERRY": "WET_MILL", "DRY_CHERRY": "DRY_MILL", "PARCHMENT": "DRY_MILL", "GREEN_BEANS": "ROASTERY", "ROASTED_BEANS": "SALE"}
 
 
 def moisture_flag(product: str, m) -> Optional[str]:

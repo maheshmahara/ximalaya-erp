@@ -57,6 +57,7 @@ const PRODUCTS: Record<string, { label: string; img: string }> = {
   DRY_CHERRY: { label: 'Dry cherry', img: '/products/dry-cherry.png' },
   PARCHMENT: { label: 'Parchment', img: '/products/parchment.png' },
   GREEN_BEANS: { label: 'Green bean', img: '/products/green-bean.png' },
+  ROASTED_BEANS: { label: 'Roasted', img: '/products/roasted-bean.png' },
 };
 const REASONS = [
   { value: 'DRYING_LOSS', label: 'Drying loss' },

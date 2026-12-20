@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import FloorMap, { Cell, MapPosition } from '@/components/store/FloorMap';
+import { ShelfPicker } from '@/components/store/Rack3D';
 import FlowMap, { FlowData } from '@/components/store/FlowMap';
 import { printBatchLabels } from '@/lib/storeLabel';
 
@@ -42,8 +43,12 @@ interface Batch {
   next_location: string | null;
   planned_for: string | null;
   suggested_next: string | null;
+  shelf_level?: number | null;
+  shelf_bay?: number | null;
 }
 type Position = MapPosition;
+const shelfTag = (b: { shelf_level?: number | null; shelf_bay?: number | null }) =>
+  b.shelf_level ? ` · shelf ${b.shelf_level}${'ABCDEF'[(b.shelf_bay ?? 1) - 1]}` : '';
 
 const DESTS: { value: string; label: string; icon: string }[] = [
   { value: 'WET_MILL', label: 'Wet mill', icon: '💧' },
@@ -202,7 +207,7 @@ function JourneyStrip({ d }: { d: Detail }) {
       title: j.consignment ?? 'Transfer',
       sub: `${j.dispatched_at ? `sent ${day(j.dispatched_at)}` : ''}${j.vehicle_no ? ` · ${j.vehicle_no}` : ''}`,
     },
-    { icon: '📍', title: b.position ? `${b.location} · ${b.position}` : `${b.location} (not placed)`, sub: j.received_at ? `since ${day(j.received_at)}` : '', now: true },
+    { icon: '📍', title: b.position ? `${b.location} · ${b.position}${shelfTag(b)}` : `${b.location} (not placed)`, sub: j.received_at ? `since ${day(j.received_at)}` : '', now: true },
     {
       icon: DESTS.find((x) => x.value === b.next_destination)?.icon ?? '…',
       title: b.next_destination ? `${destLabel(b.next_destination)}${b.next_location && b.next_location !== destLabel(b.next_destination) ? ` · ${b.next_location}` : ''}` : 'Next: not planned',
@@ -242,6 +247,7 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
   const [planDay, setPlanDay] = useState('');
   const [places, setPlaces] = useState<{ id: string; name: string; kind: string; active: boolean }[]>([]);
   const [pos, setPos] = useState('');
+  const [slot, setSlot] = useState<{ level: number; bay: number } | null>(null);
   const [bags, setBags] = useState('');
   const [bagType, setBagType] = useState('Jute');
   const [readings, setReadings] = useState('');
@@ -256,6 +262,7 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
     const x = await api<Detail>(`/api/procurement/store/batches/${code}`);
     setD(x);
     setPos(x.batch.position_id ?? positions.find((p) => p.active)?.id ?? '');
+    setSlot(x.batch.shelf_level ? { level: x.batch.shelf_level, bay: x.batch.shelf_bay ?? 1 } : { level: 1, bay: 1 });
     setBags(x.batch.bag_count ? String(x.batch.bag_count) : '');
     setBagType(x.batch.bag_type ?? 'Jute');
     setDest(x.batch.next_destination ?? x.batch.suggested_next);
@@ -340,6 +347,9 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
                       ))}
                   </select>
                 </label>
+                {positions.find((p) => p.id === pos)?.pos_type === 'RACK' && (
+                  <ShelfPicker rack={positions.find((p) => p.id === pos)!} batch={b} value={slot} onChange={setSlot} />
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block text-sm text-muted">
                     Bags
@@ -358,7 +368,7 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
                   type="button"
                   disabled={busy || !pos}
                   onClick={() =>
-                    run(`/api/procurement/store/batches/${b.code}/put-away`, { position_id: pos, bag_count: parseInt(bags) > 0 ? parseInt(bags) : null, bag_type: bagType }, `${b.code} placed.`)
+                    run(`/api/procurement/store/batches/${b.code}/put-away`, { position_id: pos, bag_count: parseInt(bags) > 0 ? parseInt(bags) : null, bag_type: bagType, shelf_level: slot?.level ?? null, shelf_bay: slot?.bay ?? null }, `${b.code} placed.`)
                   }
                   className="gold-fill min-h-11 w-full rounded-xl font-semibold disabled:opacity-50"
                 >
@@ -621,7 +631,7 @@ function StockCount({ batches, onDone, onCancel }: { batches: Batch[]; onDone: (
                       <Product p={b.product} />
                     </div>
                   </td>
-                  <td className="py-2 pr-3">{b.position ?? '–'}</td>
+                  <td className="py-2 pr-3">{b.position ? `${b.position}${shelfTag(b)}` : '–'}</td>
                   <td className="py-2 pr-3 text-right">{kg(b.kg, 3)}</td>
                   <td className="py-2 pr-3">
                     <input
@@ -993,7 +1003,7 @@ export default function CentralStorePage() {
                             <Product p={b.product} />
                           </td>
                           <td className="py-2 pr-3">
-                            {b.position ?? <span className="text-honey">not placed</span>}
+                            {b.position ? `${b.position}${shelfTag(b)}` : <span className="text-honey">not placed</span>}
                             <div className="text-xs text-muted">
                               {b.bag_count ? `${b.bag_count} ${b.bag_type ?? ''} bags` : ''}
                             </div>

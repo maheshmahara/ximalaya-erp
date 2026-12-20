@@ -27,6 +27,7 @@ MOISTURE_LIMITS = {
     "GREEN_BEANS": (12.5, 13.0),
 }
 CHECK_EVERY_DAYS = 14
+RACK_KG = Decimal("240")  # a Ximalaya rack: 3 shelves x 2 bays, 240 kg
 ADJUST_REASONS = ("DRYING_LOSS", "SPILLAGE", "DAMAGE", "PEST", "CORRECTION", "OTHER")
 DESTINATIONS = {
     "WET_MILL": "Wet mill", "DRY_MILL": "Dry mill", "ROASTERY": "Roastery",
@@ -94,7 +95,7 @@ BATCH_SQL = """
     SELECT b.id, b.code, b.kind, b.product, b.kg, b.status, b.created_at, b.bag_count, b.bag_type,
            b.moisture_pct AS arrival_moisture_pct, b.last_moisture_pct, b.last_checked_at,
            p.id AS position_id, p.code AS position, l.name AS location, c.code AS consignment_code,
-           b.next_destination, b.planned_for, nl.name AS next_location,
+           b.next_destination, b.planned_for, nl.name AS next_location, b.shelf_level, b.shelf_bay,
            (SELECT COUNT(*) FROM stock_batch_sources s WHERE s.batch_id = b.id) AS deliveries,
            (SELECT COUNT(DISTINCT il.supplier_id) FROM stock_batch_sources s JOIN intake_lots il ON il.id = s.intake_lot_id
              WHERE s.batch_id = b.id) AS farmers
@@ -126,6 +127,7 @@ def batch_json(r) -> dict:
         "next_location": r["next_location"],
         "planned_for": r["planned_for"].isoformat() if r["planned_for"] else None,
         "suggested_next": SUGGESTED_NEXT.get(r["product"]),
+        "shelf_level": r["shelf_level"], "shelf_bay": r["shelf_bay"],
     }
 
 
@@ -156,6 +158,7 @@ async def overview(location_id: Optional[UUID] = None, db: AsyncSession = Depend
         p["bags"] += b["bag_count"] or 0
     positions = (await db.execute(text("""
         SELECT p.id, p.code, p.label, p.capacity_kg, p.active, p.grid_row, p.grid_col, p.zone,
+               p.pos_type, p.levels, p.bays,
                COALESCE(SUM(b.kg) FILTER (WHERE b.status = 'IN_STOCK'), 0) AS kg,
                COUNT(b.id) FILTER (WHERE b.status = 'IN_STOCK') AS batches
         FROM store_positions p LEFT JOIN stock_batches b ON b.position_id = p.id
@@ -177,6 +180,11 @@ async def overview(location_id: Optional[UUID] = None, db: AsyncSession = Depend
                        "capacity_kg": float(p["capacity_kg"]) if p["capacity_kg"] is not None else None,
                        "kg": float(p["kg"]), "batches": p["batches"],
                        "grid_row": p["grid_row"], "grid_col": p["grid_col"], "zone": p["zone"],
+                       "pos_type": p["pos_type"], "levels": p["levels"], "bays": p["bays"],
+                       # batches on this position, for drawing racks shelf by shelf
+                       "items": [{"code": b["code"], "product": b["product"], "kg": b["kg"], "bags": b["bag_count"],
+                                  "level": b["shelf_level"], "bay": b["shelf_bay"], "flag": b["moisture_flag"]}
+                                 for b in batches if b["position_id"] == str(p["id"])],
                        # what is in it, for the floor map
                        "products": _mix([b for b in batches if b["position_id"] == str(p["id"])]),
                        "flag": _worst([b for b in batches if b["position_id"] == str(p["id"])])}
@@ -243,6 +251,9 @@ class PositionIn(BaseModel):
     capacity_kg: Optional[Decimal] = Field(default=None, ge=0, max_digits=12, decimal_places=1)
     active: bool = True
     zone: Optional[str] = Field(default=None, max_length=40)
+    pos_type: Literal["RACK", "BAY", "FLOOR"] = "BAY"
+    levels: int = Field(default=3, ge=1, le=8)
+    bays: int = Field(default=2, ge=1, le=6)
 
 
 @router.post("/positions", status_code=201)
@@ -250,10 +261,11 @@ async def add_position(body: PositionIn, db: AsyncSession = Depends(get_db_sessi
     loc = await default_store(db, body.location_id)
     try:
         pid = (await db.execute(text("""
-            INSERT INTO store_positions (location_id, code, label, capacity_kg, active, zone)
-            VALUES (:l, :c, :lb, :cap, :a, :z) RETURNING id
-        """), {"l": loc, "c": body.code.strip().upper(), "lb": body.label, "cap": body.capacity_kg, "a": body.active,
-               "z": body.zone})).scalar()
+            INSERT INTO store_positions (location_id, code, label, capacity_kg, active, zone, pos_type, levels, bays)
+            VALUES (:l, :c, :lb, :cap, :a, :z, :t, :lv, :bs) RETURNING id
+        """), {"l": loc, "c": body.code.strip().upper(), "lb": body.label,
+               "cap": body.capacity_kg if body.capacity_kg is not None else (RACK_KG if body.pos_type == "RACK" else None),
+               "a": body.active, "z": body.zone, "t": body.pos_type, "lv": body.levels, "bs": body.bays})).scalar()
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=409, detail="That position code already exists in this store.")
@@ -265,10 +277,11 @@ async def add_position(body: PositionIn, db: AsyncSession = Depends(get_db_sessi
 async def update_position(position_id: UUID, body: PositionIn, db: AsyncSession = Depends(get_db_session)):
     try:
         res = await db.execute(text("""
-            UPDATE store_positions SET code = :c, label = :lb, capacity_kg = :cap, active = :a, zone = :z
+            UPDATE store_positions SET code = :c, label = :lb, capacity_kg = :cap, active = :a, zone = :z,
+                   pos_type = :t, levels = :lv, bays = :bs
             WHERE id = :id RETURNING id
         """), {"id": position_id, "c": body.code.strip().upper(), "lb": body.label, "cap": body.capacity_kg, "a": body.active,
-               "z": body.zone})
+               "z": body.zone, "t": body.pos_type, "lv": body.levels, "bs": body.bays})
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=409, detail="That position code already exists in this store.")
@@ -410,6 +423,8 @@ async def plan_next(code: str, body: PlanIn, db: AsyncSession = Depends(get_db_s
 class PutAway(BaseModel):
     client_ref: str = Field(..., min_length=8, max_length=80)
     position_id: UUID
+    shelf_level: Optional[int] = Field(default=None, ge=1, le=8)  # 1 = bottom shelf
+    shelf_bay: Optional[int] = Field(default=None, ge=1, le=6)    # 1 = left bay
     bag_count: Optional[int] = Field(default=None, ge=0, le=100000)
     bag_type: Optional[str] = Field(default=None, max_length=24)
     note: Optional[str] = Field(default=None, max_length=300)
@@ -423,14 +438,22 @@ async def put_away(code: str, body: PutAway, db: AsyncSession = Depends(get_db_s
     b = await lock_batch(db, code)
     if b["status"] != "IN_STOCK":
         raise HTTPException(status_code=409, detail="This batch is no longer in stock.")
-    pos = (await db.execute(text("SELECT id, location_id FROM store_positions WHERE id = :p AND active"), {"p": body.position_id})).mappings().first()
+    pos = (await db.execute(text("SELECT id, location_id, pos_type, levels, bays, code FROM store_positions WHERE id = :p AND active"),
+                            {"p": body.position_id})).mappings().first()
     if not pos or pos["location_id"] != b["location_id"]:
         raise HTTPException(status_code=422, detail="Choose a position in the store where this batch is.")
+    level, bay = body.shelf_level, body.shelf_bay
+    if pos["pos_type"] != "RACK":
+        level = bay = None
+    elif (level and level > pos["levels"]) or (bay and bay > pos["bays"]):
+        raise HTTPException(status_code=422, detail=f"{pos['code']} has {pos['levels']} shelves and {pos['bays']} bays.")
     await db.execute(text("""
         UPDATE stock_batches SET position_id = :p, bag_count = COALESCE(CAST(:bags AS int), bag_count),
-               bag_type = COALESCE(CAST(:bt AS text), bag_type)
+               bag_type = COALESCE(CAST(:bt AS text), bag_type), shelf_level = :lv, shelf_bay = :bay
         WHERE id = :id
-    """), {"p": body.position_id, "bags": body.bag_count, "bt": body.bag_type, "id": b["id"]})
+    """), {"p": body.position_id, "bags": body.bag_count, "bt": body.bag_type, "lv": level, "bay": bay, "id": b["id"]})
+    if level:
+        body.note = f"Shelf {level}{'' if not bay else ' · bay ' + 'ABCDEF'[bay - 1]}" + (f" · {body.note}" if body.note else "")
     await log(db, batch_id=b["id"], kind="PUT_AWAY", kg_after=b["kg"], from_pos=b["position_id"], to_pos=body.position_id,
               bags=body.bag_count, note=body.note, by=body.recorded_by, cref=body.client_ref)
     await db.commit()

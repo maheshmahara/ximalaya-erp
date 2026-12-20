@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
-import { PRODUCT_COLOR } from './FloorMap';
+import { PRODUCT_COLOR } from './colors';
 
 export interface FlowLink {
   source: string;

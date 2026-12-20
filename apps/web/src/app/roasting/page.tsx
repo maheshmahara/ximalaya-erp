@@ -192,7 +192,7 @@ function Field({ label, children, hint }: { label: string; children: ReactNode; 
 }
 const inp = 'tabular mt-0.5 h-11 w-full rounded-xl border border-line bg-white px-3 text-base';
 
-function NewRoast({ o, preset, onClose, onDone }: { o: Overview; preset?: string | null; onClose: () => void; onDone: (code: string, msg: string) => void }) {
+function NewRoast({ o, preset, initial, onClose, onDone }: { o: Overview; preset?: string | null; initial?: Parsed | null; onClose: () => void; onDone: (code: string, msg: string) => void }) {
   const last = o.roasts[0];
   const [lines, setLines] = useState<{ code: string; kg: string }[]>([{ code: preset ?? o.green[0]?.code ?? '', kg: String(Math.min(o.roaster.capacity_kg, o.green.find((g) => g.code === (preset ?? o.green[0]?.code))?.kg ?? o.roaster.capacity_kg)) }]);
   const [level, setLevel] = useState(last?.level ?? 'MEDIUM');
@@ -213,12 +213,7 @@ function NewRoast({ o, preset, onClose, onDone }: { o: Overview; preset?: string
   const dtr = dev != null && drop ? (dev / drop) * 100 : null;
   const over = green > o.roaster.max_charge_kg + 1e-9;
 
-  async function readFile(f: File) {
-    setErr(null);
-    if (f.size > 6_000_000) return setErr('That file is too big for a roast file.');
-    try {
-      const text = await f.text();
-      const p = await api<Parsed>('/api/procurement/roasting/parse-alog', { method: 'POST', body: JSON.stringify({ content: text, file_name: f.name }) });
+  function apply(p: Parsed) {
       setParsed(p);
       const t = (s: number | null) => (s == null ? '' : mmss(s));
       setV((s) => ({
@@ -235,6 +230,17 @@ function NewRoast({ o, preset, onClose, onDone }: { o: Overview; preset?: string
       }));
       if (p.green_kg && lines.length === 1) setLines([{ ...lines[0], kg: String(p.green_kg) }]);
       if (p.title && !profile) setProfile(p.title.slice(0, 60));
+  }
+  useEffect(() => {
+    if (initial) apply(initial);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  async function readFile(f: File) {
+    setErr(null);
+    if (f.size > 6_000_000) return setErr('That file is too big for a roast file.');
+    try {
+      const text = await f.text();
+      apply(await api<Parsed>('/api/procurement/roasting/parse-alog', { method: 'POST', body: JSON.stringify({ content: text, file_name: f.name }) }));
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not read the file.');
     }
@@ -262,8 +268,8 @@ function NewRoast({ o, preset, onClose, onDone }: { o: Overview; preset?: string
           drop_temp: num(v.dropT),
           agtron: num(v.agtron),
           curve: parsed?.curve ?? null,
-          source: parsed ? 'ARTISAN' : 'MANUAL',
-          file_name: parsed?.file_name ?? null,
+          source: parsed ? (parsed.file_name === 'live' ? 'XROS' : 'ARTISAN') : 'MANUAL',
+          file_name: parsed?.file_name === 'live' ? null : parsed?.file_name ?? null,
           operator: v.operator || null,
           note: v.note || null,
         }),
@@ -296,7 +302,10 @@ function NewRoast({ o, preset, onClose, onDone }: { o: Overview; preset?: string
         {parsed ? (
           <div className="text-left">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <span className="text-sm font-semibold text-ink">✓ {parsed.file_name ?? 'Artisan roast'}{parsed.title ? ` — ${parsed.title}` : ''}</span>
+              <span className="text-sm font-semibold text-ink">
+                ✓ {parsed.file_name === 'live' ? 'Recorded live from the roaster' : parsed.file_name ?? 'Artisan roast'}
+                {parsed.title ? ` — ${parsed.title}` : ''}
+              </span>
               <button type="button" onClick={() => setParsed(null)} className="text-xs text-muted underline">
                 remove
               </button>
@@ -598,6 +607,7 @@ export default function RoastingPage() {
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [newRoast, setNewRoast] = useState<string | null | false>(false);
+  const [fromLive, setFromLive] = useState<Parsed | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -613,6 +623,17 @@ export default function RoastingPage() {
     const q = new URLSearchParams(window.location.search);
     if (q.get('roast')) setOpen(q.get('roast'));
     if (q.get('batch')) setNewRoast(q.get('batch'));
+    if (q.get('from') === 'live') {
+      try {
+        const x = JSON.parse(sessionStorage.getItem('xcc_live_roast') ?? 'null');
+        if (x) {
+          setFromLive(x);
+          setNewRoast(null);
+        }
+      } catch {
+        /* nothing saved */
+      }
+    }
   }, [load]);
 
   const greenByGrade = useMemo(() => {
@@ -808,9 +829,15 @@ export default function RoastingPage() {
         <NewRoast
           o={o}
           preset={newRoast}
-          onClose={() => setNewRoast(false)}
+          initial={fromLive}
+          onClose={() => {
+            setNewRoast(false);
+            setFromLive(null);
+          }}
           onDone={(code, msg) => {
             setNewRoast(false);
+            if (fromLive) sessionStorage.removeItem('xcc_live_roast');
+            setFromLive(null);
             setFlash(msg);
             load();
             setOpen(code);

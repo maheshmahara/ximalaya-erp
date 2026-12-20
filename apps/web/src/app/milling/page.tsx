@@ -710,6 +710,24 @@ function RunPanel({ code, o, positions, onClose, onChanged }: { code: string; o:
               <div className={`tabular font-display text-xl ${outTotal > base * 1.02 ? 'text-cherry' : 'text-ink'}`}>{kg(base - outTotal)}</div>
             </div>
           </div>
+          {(() => {
+            // usual green yield: parchment ~78-82 %, dry cherry ~48-55 %; wet: parchment ~18-22 %, dry cherry ~38-45 % of red cherry
+            const y = r.input_kg ? (saleable / r.input_kg) * 100 : 0;
+            const [lo, hi, usual] = wet
+              ? r.method === 'NATURAL'
+                ? [25, 60, '38–45 %']
+                : [12, 35, '18–22 %']
+              : r.product_in === 'DRY_CHERRY'
+                ? [35, 70, '48–55 %']
+                : [60, 90, '78–82 %'];
+            if (saleable <= 0 || (y >= lo && y <= hi)) return null;
+            return (
+              <p className="mt-2 rounded-xl bg-honey-soft px-3 py-2 text-sm text-honey">
+                Yield {y.toFixed(1)} % looks {y > hi ? 'too high' : 'too low'}: {PRODUCTS[r.product_in]?.label.toLowerCase()} usually gives about {usual}
+                {wet ? '' : ' green beans'}. Check the weights before saving.
+              </p>
+            );
+          })()}
           {outTotal > base * 1.02 && (
             <p className="mt-2 rounded-xl bg-cherry-soft px-3 py-2 text-sm text-cherry">
               The outputs add up to {kg(outTotal)}, more than the {kg(base)} that went in. Check the weights.
@@ -950,9 +968,9 @@ export default function MillingPage() {
             <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               {STAGES.map((s) => (
                 <section key={s.key} className="glass rounded-2xl p-3">
-                  <div className="flex items-baseline justify-between px-1">
-                    <h2 className="font-display text-lg text-ink">{s.label}</h2>
-                    <span className="text-xs text-muted">{s.hint}</span>
+                  <div className="px-1">
+                    <h2 className="whitespace-nowrap font-display text-lg text-ink">{s.label}</h2>
+                    <span className="block text-xs text-muted">{s.hint}</span>
                   </div>
                   <div className="mt-2 space-y-2">
                     {byStage[s.key].length === 0 && <p className="rounded-xl border border-dashed border-line px-3 py-4 text-center text-xs text-muted">Nothing here</p>}
@@ -963,7 +981,7 @@ export default function MillingPage() {
                           key={r.code}
                           type="button"
                           onClick={() => setOpen(r.code)}
-                          className={`w-full rounded-xl p-3 text-left transition hover:-translate-y-0.5 ${s.key === 'ready' ? 'glass-night text-night-text' : 'bg-white shadow-sm'}`}
+                          className={`w-full rounded-xl p-3 text-left transition hover:-translate-y-0.5 ${s.key === 'ready' ? 'glass-night text-night-text' : 'bg-white text-ink shadow-sm'}`}
                         >
                           <div className="flex items-center gap-2">
                             <Dot p={r.product_in} />

@@ -12,11 +12,13 @@ from apps.api.src.modules.procurement.service import ProcurementEngine
 from apps.api.src.modules.procurement.payments import router as payments_router, LOT_PAID_SQL, ADVANCE_SQL
 from apps.api.src.modules.procurement.transfers import router as transfers_router
 from apps.api.src.modules.procurement.store import router as store_router
+from apps.api.src.modules.procurement.milling import router as milling_router
 
 router = APIRouter(prefix="/procurement", tags=["Procurement & Inbound QC"])
 router.include_router(payments_router)
 router.include_router(transfers_router)
 router.include_router(store_router)
+router.include_router(milling_router)
 
 
 @router.post("/intakes", response_model=IntakeRecordResponse, status_code=status.HTTP_201_CREATED)

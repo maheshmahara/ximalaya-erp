@@ -97,6 +97,7 @@ BATCH_SQL = """
            b.moisture_pct AS arrival_moisture_pct, b.last_moisture_pct, b.last_checked_at,
            p.id AS position_id, p.code AS position, l.name AS location, c.code AS consignment_code,
            b.next_destination, b.planned_for, nl.name AS next_location, b.shelf_level, b.shelf_bay,
+           b.grade, b.process_method, mr.code AS mill_run,
            (SELECT COUNT(*) FROM stock_batch_sources s WHERE s.batch_id = b.id) AS deliveries,
            (SELECT COUNT(DISTINCT il.supplier_id) FROM stock_batch_sources s JOIN intake_lots il ON il.id = s.intake_lot_id
              WHERE s.batch_id = b.id) AS farmers
@@ -105,6 +106,7 @@ BATCH_SQL = """
     LEFT JOIN store_positions p ON p.id = b.position_id
     LEFT JOIN consignments c ON c.id = b.consignment_id
     LEFT JOIN stock_locations nl ON nl.id = b.next_location_id
+    LEFT JOIN mill_runs mr ON mr.id = b.mill_run_id
 """
 
 
@@ -129,6 +131,7 @@ def batch_json(r) -> dict:
         "planned_for": r["planned_for"].isoformat() if r["planned_for"] else None,
         "suggested_next": SUGGESTED_NEXT.get(r["product"]),
         "shelf_level": r["shelf_level"], "shelf_bay": r["shelf_bay"],
+        "grade": r["grade"], "process_method": r["process_method"], "mill_run": r["mill_run"],
     }
 
 

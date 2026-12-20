@@ -323,6 +323,11 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
           >
             Print labels{b.bag_count ? ` (${b.bag_count})` : ''}
           </button>
+          {['RED_CHERRY', 'DRY_CHERRY', 'PARCHMENT'].includes(b.product) && (
+            <Link href={`/milling?batch=${b.code}`} className="inline-flex min-h-10 items-center rounded-full bg-roast px-4 text-sm font-semibold text-gold-bright">
+              {b.product === 'RED_CHERRY' ? 'Send to wet processing →' : 'Send to milling →'}
+            </Link>
+          )}
         </div>
 
         {action === 'place' && (

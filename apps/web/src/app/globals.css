@@ -125,3 +125,18 @@ body {
 .xi-rack-label b { font-weight: 700; }
 .xi-rack-label span { font-size: 10.5px; }
 .xi-rack-label i { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; }
+
+/* farmer names on the farm map */
+.xi-farm-label { pointer-events: none; }
+.xi-farm-label span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: rgba(30, 29, 33, 0.72);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}

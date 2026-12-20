@@ -19,7 +19,8 @@ const BAY = 1.5; // width of one front box
 const DEPTH = 0.62; // shelf depth
 const SIDE = 1.9; // length of a side box
 const DECKS = [0.16, 0.92, 1.68]; // shelf deck heights, bottom shelf first
-const TOP = 2.42; // top beam
+const TOP = 1.7; // the posts end at the top shelf: the top shelf is open, bags lie on it
+const LEVEL_H = 0.76; // space for bags above each deck
 const BAG = { l: 0.68, w: 0.46, h: 0.2 }; // a 50 kg hermetic bag lying flat
 const MAX_BAGS = 6;
 
@@ -251,7 +252,7 @@ export default function RackRoom3D({ title, boxes, levels = 3, selectedId, onBox
           for (const d of [0.02, DEPTH - 0.02]) add(postGeo, steel, px + ix * d, TOP / 2, pz + iz * d);
         });
         // decks and beams at each level, plus the top frame
-        [...DECKS, TOP].forEach((y, li) => {
+        DECKS.forEach((y, li) => {
           const cx = (x0 + x1) / 2 + (ix * DEPTH) / 2, cz = (z0 + z1) / 2 + (iz * DEPTH) / 2;
           if (li < DECKS.length) {
             const deck = add(new T.BoxGeometry(len, 0.022, DEPTH - 0.02), deckMat, cx, y - 0.011, cz);
@@ -300,7 +301,7 @@ export default function RackRoom3D({ title, boxes, levels = 3, selectedId, onBox
       /** box volume in world space: centre, size, rotation, and which way "along" runs */
       function volume(b: RackBox) {
         const y0 = DECKS[b.level - 1] ?? DECKS[0];
-        const y1 = DECKS[b.level] ?? TOP;
+        const y1 = DECKS[b.level] ?? y0 + LEVEL_H;
         const h = y1 - y0 - 0.05;
         if (b.face === 'FRONT_A' || b.face === 'FRONT_B') {
           const cx = b.face === 'FRONT_A' ? -BAY / 2 : BAY / 2;

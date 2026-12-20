@@ -212,6 +212,22 @@ export default function RackRoom3D({ title, boxes, levels = 3, selectedId, onBox
       tubeMesh.position.set(0, WALL_H - 0.03, 1.6);
       scene.add(tubeMesh);
 
+      // the Ximalaya sign on the wood panelling above the back rack
+      new T.TextureLoader().load(`${window.location.origin}/brand/ximalaya-logo.png`, (tex) => {
+        if (disposed) return;
+        tex.colorSpace = T.SRGBColorSpace;
+        tex.anisotropy = 8;
+        const img = tex.image as { width: number; height: number };
+        const w = 1.7, h = (w * img.height) / img.width;
+        const sign = new T.Mesh(
+          new T.PlaneGeometry(w, h),
+          new T.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.35, metalness: 0.3, emissive: '#3a2608', emissiveMap: tex, emissiveIntensity: 0.6 }),
+        );
+        sign.position.set(0, 2.42, 0.012);
+        scene.add(sign);
+        render();
+      });
+
       // ---- racks ----
       const steel = new T.MeshStandardMaterial({ color: '#5b1d1b', roughness: 0.45, metalness: 0.55 });
       const deckTex = canvasTex(T, 256, 64, (g) => {

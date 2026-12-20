@@ -27,7 +27,8 @@ MOISTURE_LIMITS = {
     "GREEN_BEANS": (12.5, 13.0),
 }
 CHECK_EVERY_DAYS = 14
-RACK_KG = Decimal("240")  # a Ximalaya rack: 3 shelves x 2 bays, 240 kg
+RACK_KG = Decimal("240")
+BOX_KG = Decimal("240")  # each of the 12 boxes of a Ximalaya rack holds 240 kg
 ADJUST_REASONS = ("DRYING_LOSS", "SPILLAGE", "DAMAGE", "PEST", "CORRECTION", "OTHER")
 DESTINATIONS = {
     "WET_MILL": "Wet mill", "DRY_MILL": "Dry mill", "ROASTERY": "Roastery",
@@ -158,7 +159,7 @@ async def overview(location_id: Optional[UUID] = None, db: AsyncSession = Depend
         p["bags"] += b["bag_count"] or 0
     positions = (await db.execute(text("""
         SELECT p.id, p.code, p.label, p.capacity_kg, p.active, p.grid_row, p.grid_col, p.zone,
-               p.pos_type, p.levels, p.bays,
+               p.pos_type, p.levels, p.bays, p.rack_unit, p.rack_face, p.rack_level,
                COALESCE(SUM(b.kg) FILTER (WHERE b.status = 'IN_STOCK'), 0) AS kg,
                COUNT(b.id) FILTER (WHERE b.status = 'IN_STOCK') AS batches
         FROM store_positions p LEFT JOIN stock_batches b ON b.position_id = p.id
@@ -181,6 +182,7 @@ async def overview(location_id: Optional[UUID] = None, db: AsyncSession = Depend
                        "kg": float(p["kg"]), "batches": p["batches"],
                        "grid_row": p["grid_row"], "grid_col": p["grid_col"], "zone": p["zone"],
                        "pos_type": p["pos_type"], "levels": p["levels"], "bays": p["bays"],
+                       "rack_unit": p["rack_unit"], "rack_face": p["rack_face"], "rack_level": p["rack_level"],
                        # batches on this position, for drawing racks shelf by shelf
                        "items": [{"code": b["code"], "product": b["product"], "kg": b["kg"], "bags": b["bag_count"],
                                   "level": b["shelf_level"], "bay": b["shelf_bay"], "flag": b["moisture_flag"]}
@@ -251,7 +253,11 @@ class PositionIn(BaseModel):
     capacity_kg: Optional[Decimal] = Field(default=None, ge=0, max_digits=12, decimal_places=1)
     active: bool = True
     zone: Optional[str] = Field(default=None, max_length=40)
-    pos_type: Literal["RACK", "BAY", "FLOOR"] = "BAY"
+    pos_type: Literal["RACK", "BAY", "FLOOR", "BOX"] = "BAY"
+    # a BOX is one box of a rack structure: which rack, which face, which shelf (1 = bottom)
+    rack_unit: Optional[str] = Field(default=None, max_length=20)
+    rack_face: Optional[Literal["LEFT", "FRONT_A", "FRONT_B", "RIGHT"]] = None
+    rack_level: Optional[int] = Field(default=None, ge=1, le=8)
     levels: int = Field(default=3, ge=1, le=8)
     bays: int = Field(default=2, ge=1, le=6)
 
@@ -261,11 +267,13 @@ async def add_position(body: PositionIn, db: AsyncSession = Depends(get_db_sessi
     loc = await default_store(db, body.location_id)
     try:
         pid = (await db.execute(text("""
-            INSERT INTO store_positions (location_id, code, label, capacity_kg, active, zone, pos_type, levels, bays)
-            VALUES (:l, :c, :lb, :cap, :a, :z, :t, :lv, :bs) RETURNING id
+            INSERT INTO store_positions (location_id, code, label, capacity_kg, active, zone, pos_type, levels, bays,
+                                         rack_unit, rack_face, rack_level)
+            VALUES (:l, :c, :lb, :cap, :a, :z, :t, :lv, :bs, :ru, :rf, :rl) RETURNING id
         """), {"l": loc, "c": body.code.strip().upper(), "lb": body.label,
-               "cap": body.capacity_kg if body.capacity_kg is not None else (RACK_KG if body.pos_type == "RACK" else None),
-               "a": body.active, "z": body.zone, "t": body.pos_type, "lv": body.levels, "bs": body.bays})).scalar()
+               "cap": body.capacity_kg if body.capacity_kg is not None else (BOX_KG if body.pos_type == "BOX" else RACK_KG if body.pos_type == "RACK" else None),
+               "a": body.active, "z": body.zone, "t": body.pos_type, "lv": body.levels, "bs": body.bays,
+               "ru": body.rack_unit, "rf": body.rack_face, "rl": body.rack_level})).scalar()
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=409, detail="That position code already exists in this store.")
@@ -278,10 +286,11 @@ async def update_position(position_id: UUID, body: PositionIn, db: AsyncSession 
     try:
         res = await db.execute(text("""
             UPDATE store_positions SET code = :c, label = :lb, capacity_kg = :cap, active = :a, zone = :z,
-                   pos_type = :t, levels = :lv, bays = :bs
+                   pos_type = :t, levels = :lv, bays = :bs, rack_unit = :ru, rack_face = :rf, rack_level = :rl
             WHERE id = :id RETURNING id
         """), {"id": position_id, "c": body.code.strip().upper(), "lb": body.label, "cap": body.capacity_kg, "a": body.active,
-               "z": body.zone, "t": body.pos_type, "lv": body.levels, "bs": body.bays})
+               "z": body.zone, "t": body.pos_type, "lv": body.levels, "bs": body.bays,
+               "ru": body.rack_unit, "rf": body.rack_face, "rl": body.rack_level})
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=409, detail="That position code already exists in this store.")

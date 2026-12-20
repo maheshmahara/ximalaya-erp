@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Rack3D, { RackItem } from './Rack3D';
+import Rack3D, { rackUnits } from './Rack3D';
 import { PRODUCT_COLOR } from './colors';
 
 export { PRODUCT_COLOR };
@@ -19,10 +19,13 @@ export interface MapPosition {
   zone: string | null;
   products: { product: string; kg: number; bags: number }[];
   flag: 'REDRY' | 'WATCH' | 'DUE' | null;
-  pos_type?: 'RACK' | 'BAY' | 'FLOOR';
+  pos_type?: 'RACK' | 'BAY' | 'FLOOR' | 'BOX';
   levels?: number;
   bays?: number;
-  items?: RackItem[];
+  rack_unit?: string | null;
+  rack_face?: string | null;
+  rack_level?: number | null;
+  items?: { code: string; product: string; kg: number }[];
 }
 export interface Cell {
   id: string;
@@ -64,25 +67,7 @@ function Bags({ p, max = 12 }: { p: MapPosition; max?: number }) {
   );
 }
 
-function RackTile({ p, selected, dim, onClick }: { p: MapPosition; selected?: boolean; dim?: boolean; onClick?: () => void }) {
-  const f = p.flag ? FLAG_STYLE[p.flag] : null;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={`${p.code}${p.label ? ` · ${p.label}` : ''} · ${Math.round(p.kg)} of ${Math.round(p.capacity_kg ?? 240)} kg${f ? ` · ${f.label}` : ''}`}
-      className={`glass-night relative h-full w-full overflow-hidden rounded-xl p-1 transition ${selected ? 'scale-[1.03] ring-2 ring-gold' : f?.ring ?? ''} ${dim ? 'opacity-40' : ''} ${
-        p.active ? '' : 'opacity-60'
-      }`}
-    >
-      {f && <span className={`absolute right-2 top-2 inline-block h-2.5 w-2.5 rounded-full ${f.dot}`} aria-label={f.label} />}
-      <Rack3D code={p.code} capacity={p.capacity_kg ?? 240} levels={p.levels} bays={p.bays} items={p.items ?? []} compact />
-    </button>
-  );
-}
-
 function Tile({ p, selected, dim, onClick }: { p: MapPosition; selected?: boolean; dim?: boolean; onClick?: () => void }) {
-  if (p.pos_type === 'RACK') return <RackTile p={p} selected={selected} dim={dim} onClick={onClick} />;
   const pct = p.capacity_kg ? Math.min(100, (p.kg / p.capacity_kg) * 100) : null;
   const f = p.flag ? FLAG_STYLE[p.flag] : null;
   return (
@@ -137,6 +122,13 @@ export default function FloorMap({
   highlightProduct?: string | null;
   compact?: boolean;
 }) {
+  // boxes of a rack structure are drawn as one 3D rack, not as squares on the floor grid
+  const all = positions;
+  const units = useMemo(() => rackUnits(all), [all]);
+  positions = useMemo(() => {
+    const boxIds = new Set(units.flatMap((u) => u.boxes.map((b) => b.id)));
+    return all.filter((p) => !boxIds.has(p.id));
+  }, [all, units]);
   const [cells, setCells] = useState<Record<string, { row: number | null; col: number | null }>>({});
   const [picked, setPicked] = useState<string | null>(null);
 
@@ -179,8 +171,7 @@ export default function FloorMap({
     setPicked(null);
   }
 
-  const hasRack = positions.some((p) => p.pos_type === 'RACK');
-  const cellH = hasRack ? (compact ? 'h-48' : 'h-64') : compact ? 'h-24' : 'h-28';
+  const cellH = compact ? 'h-24' : 'h-28';
   const hl = (p: MapPosition) => !highlightProduct || p.products.some((x) => x.product === highlightProduct);
 
   return (
@@ -192,15 +183,35 @@ export default function FloorMap({
             : 'Tap a position, then tap where it belongs on the floor.'}
         </p>
       )}
+      {units.length > 0 && (
+        <div className={`mb-3 grid gap-3 ${units.length > 1 ? 'lg:grid-cols-2' : ''}`}>
+          {units.map((u) => (
+            <div key={u.name} className={`glass-night rounded-2xl p-2 ${mode === 'edit' ? 'opacity-70' : ''}`}>
+              <div className={`mx-auto aspect-[8/5] ${compact ? 'max-w-lg' : 'max-w-3xl'}`}>
+                <Rack3D
+                  title={u.name}
+                  boxes={u.boxes}
+                  levels={u.levels}
+                  selectedId={selectedId}
+                  dimIds={new Set(u.boxes.filter((b) => !hl(all.find((p) => p.id === b.id)!)).map((b) => b.id))}
+                  onBox={mode === 'edit' ? undefined : (b) => tapPosition(all.find((p) => p.id === b.id)!)}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {placed.length === 0 && mode !== 'edit' ? (
+        units.length ? null : (
         <p className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-muted">
           No floor layout yet. Use <b>Edit layout</b> to arrange your bays and racks.
         </p>
+        )
       ) : (
         <div className="overflow-x-auto pb-1">
           <div
             className="grid gap-2 rounded-2xl bg-[repeating-linear-gradient(45deg,rgba(255,255,255,0.35)_0_8px,transparent_8px_16px)] p-2"
-            style={{ gridTemplateColumns: `repeat(${cols}, minmax(${hasRack ? (compact ? '10rem' : '13rem') : compact ? '5.5rem' : '7rem'}, 1fr))` }}
+            style={{ gridTemplateColumns: `repeat(${cols}, minmax(${compact ? '5.5rem' : '7rem'}, 1fr))` }}
           >
             {Array.from({ length: rows * cols }, (_, i) => {
               const r = Math.floor(i / cols);

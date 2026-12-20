@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import FloorMap, { MapPosition } from '@/components/store/FloorMap';
-import { ShelfPicker } from '@/components/store/Rack3D';
 import { printBatchLabels } from '@/lib/storeLabel';
 
 /* ------------------------------------------------------------------ types */
@@ -215,7 +214,6 @@ export default function StoreTabletPage() {
 
   // action state
   const [pos, setPos] = useState<string | null>(null);
-  const [slot, setSlot] = useState<{ level: number; bay: number } | null>(null);
   const [bags, setBags] = useState(0);
   const [bagType, setBagType] = useState('Jute');
   const [readings, setReadings] = useState<number[]>([]);
@@ -280,7 +278,6 @@ export default function StoreTabletPage() {
   function startAction(s: Screen) {
     if (!b) return;
     setPos(b.position_id);
-    setSlot(b.shelf_level ? { level: b.shelf_level, bay: b.shelf_bay ?? 1 } : { level: 1, bay: 1 });
     setBags(b.bag_count ?? 0);
     setBagType(b.bag_type ?? 'Jute');
     setReadings([]);
@@ -441,9 +438,7 @@ export default function StoreTabletPage() {
                     <FloorMap positions={o?.positions ?? []} mode="select" selectedId={pos} onSelect={(p) => setPos(p?.id ?? null)} compact />
                   </div>
                 </div>
-                {o?.positions.find((p) => p.id === pos)?.pos_type === 'RACK' && (
-                  <ShelfPicker rack={o.positions.find((p) => p.id === pos)!} batch={b} value={slot} onChange={setSlot} />
-                )}
+
                 <div className="glass rounded-2xl p-4">
                   <div className="text-sm text-muted">Bags</div>
                   <div className="mt-2 flex items-center gap-3">
@@ -476,7 +471,7 @@ export default function StoreTabletPage() {
                   <Big
                     disabled={!pos || busy}
                     onClick={() =>
-                      post(`/api/procurement/store/batches/${b.code}/put-away`, { position_id: pos, bag_count: bags > 0 ? bags : null, bag_type: bagType, shelf_level: slot?.level ?? null, shelf_bay: slot?.bay ?? null }, `${b.code} placed at ${o?.positions.find((p) => p.id === pos)?.code}${o?.positions.find((p) => p.id === pos)?.pos_type === 'RACK' && slot ? `, shelf ${slot.level}${'ABCDEF'[slot.bay - 1]}` : ''}.`)
+                      post(`/api/procurement/store/batches/${b.code}/put-away`, { position_id: pos, bag_count: bags > 0 ? bags : null, bag_type: bagType }, `${b.code} placed at ${o?.positions.find((p) => p.id === pos)?.code}.`)
                     }
                   >
                     {busy ? 'Saving…' : `Save · ${o?.positions.find((p) => p.id === pos)?.code ?? 'choose a position'}`}

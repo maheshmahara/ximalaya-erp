@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import FloorMap, { Cell, MapPosition } from '@/components/store/FloorMap';
-import { ShelfPicker } from '@/components/store/Rack3D';
+import { BoxPicker } from '@/components/store/Rack3D';
 import FlowMap, { FlowData } from '@/components/store/FlowMap';
 import { printBatchLabels } from '@/lib/storeLabel';
 
@@ -247,7 +247,6 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
   const [planDay, setPlanDay] = useState('');
   const [places, setPlaces] = useState<{ id: string; name: string; kind: string; active: boolean }[]>([]);
   const [pos, setPos] = useState('');
-  const [slot, setSlot] = useState<{ level: number; bay: number } | null>(null);
   const [bags, setBags] = useState('');
   const [bagType, setBagType] = useState('Jute');
   const [readings, setReadings] = useState('');
@@ -262,7 +261,6 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
     const x = await api<Detail>(`/api/procurement/store/batches/${code}`);
     setD(x);
     setPos(x.batch.position_id ?? positions.find((p) => p.active)?.id ?? '');
-    setSlot(x.batch.shelf_level ? { level: x.batch.shelf_level, bay: x.batch.shelf_bay ?? 1 } : { level: 1, bay: 1 });
     setBags(x.batch.bag_count ? String(x.batch.bag_count) : '');
     setBagType(x.batch.bag_type ?? 'Jute');
     setDest(x.batch.next_destination ?? x.batch.suggested_next);
@@ -347,8 +345,8 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
                       ))}
                   </select>
                 </label>
-                {positions.find((p) => p.id === pos)?.pos_type === 'RACK' && (
-                  <ShelfPicker rack={positions.find((p) => p.id === pos)!} batch={b} value={slot} onChange={setSlot} />
+                {positions.some((p) => p.pos_type === 'BOX') && (
+                  <BoxPicker positions={positions.filter((p) => p.active)} value={pos || null} onChange={setPos} batchKg={positions.find((p) => p.id === pos)?.id === b.position_id ? 0 : b.kg} />
                 )}
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block text-sm text-muted">
@@ -368,7 +366,7 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
                   type="button"
                   disabled={busy || !pos}
                   onClick={() =>
-                    run(`/api/procurement/store/batches/${b.code}/put-away`, { position_id: pos, bag_count: parseInt(bags) > 0 ? parseInt(bags) : null, bag_type: bagType, shelf_level: slot?.level ?? null, shelf_bay: slot?.bay ?? null }, `${b.code} placed.`)
+                    run(`/api/procurement/store/batches/${b.code}/put-away`, { position_id: pos, bag_count: parseInt(bags) > 0 ? parseInt(bags) : null, bag_type: bagType }, `${b.code} placed.`)
                   }
                   className="gold-fill min-h-11 w-full rounded-xl font-semibold disabled:opacity-50"
                 >

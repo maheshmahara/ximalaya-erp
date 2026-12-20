@@ -137,7 +137,7 @@ function BatchCard({ b, onClick, big }: { b: Batch; onClick?: () => void; big?: 
         <span className="block text-sm text-muted">
           {p?.label ?? b.product}
           {b.kind === 'MICRO' ? ' · micro-lot' : ''} · {kg(b.kg)}
-          {b.bag_count != null ? ` · ${b.bag_count} bags` : ''}
+          {b.bag_count ? ` · ${b.bag_count} bags` : ''}
         </span>
         <span className="mt-1 flex flex-wrap items-center gap-2 text-sm">
           {b.position ? <span className="rounded-full bg-white/80 px-3 py-1 text-ink">📍 {b.position}</span> : <span className="rounded-full bg-honey-soft px-3 py-1 text-honey">not placed</span>}
@@ -468,7 +468,7 @@ export default function StoreTabletPage() {
                   <Big
                     disabled={!pos || busy}
                     onClick={() =>
-                      post(`/api/procurement/store/batches/${b.code}/put-away`, { position_id: pos, bag_count: bags, bag_type: bagType }, `${b.code} placed at ${o?.positions.find((p) => p.id === pos)?.code}.`)
+                      post(`/api/procurement/store/batches/${b.code}/put-away`, { position_id: pos, bag_count: bags > 0 ? bags : null, bag_type: bagType }, `${b.code} placed at ${o?.positions.find((p) => p.id === pos)?.code}.`)
                     }
                   >
                     {busy ? 'Saving…' : `Save · ${o?.positions.find((p) => p.id === pos)?.code ?? 'choose a position'}`}

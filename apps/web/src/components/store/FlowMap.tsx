@@ -95,9 +95,11 @@ export default function FlowMap({
     );
     const rNames = Object.keys(R).sort((a, b) => destRank(a) - destRank(b) || a.localeCompare(b));
     const maxN = Math.max(lNames.length, mNames.length, rNames.length, 1);
-    const H = Math.max(320, maxN * 46 + PAD * 2);
+    const H = Math.max(200, maxN * 46 + PAD * 2);
     const total = data.total_kg || 1;
-    const k = (H - PAD * 2 - GAP * (maxN - 1)) / total;
+    // px per kg: fill the height, but never let a small store become one solid block —
+    // the whole flow is at most ~70 px tall per box in the busiest column.
+    const k = Math.min((H - PAD * 2 - GAP * (maxN - 1)) / total, (70 * maxN) / total);
 
     const place = (col: Col, names: string[], vals: Record<string, number>): Node[] => {
       const used = names.reduce((a, n) => a + vals[n] * k, 0) + GAP * (names.length - 1);

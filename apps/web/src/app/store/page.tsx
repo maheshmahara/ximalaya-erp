@@ -358,7 +358,7 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
                   type="button"
                   disabled={busy || !pos}
                   onClick={() =>
-                    run(`/api/procurement/store/batches/${b.code}/put-away`, { position_id: pos, bag_count: bags ? parseInt(bags) : null, bag_type: bagType }, `${b.code} placed.`)
+                    run(`/api/procurement/store/batches/${b.code}/put-away`, { position_id: pos, bag_count: parseInt(bags) > 0 ? parseInt(bags) : null, bag_type: bagType }, `${b.code} placed.`)
                   }
                   className="gold-fill min-h-11 w-full rounded-xl font-semibold disabled:opacity-50"
                 >
@@ -545,7 +545,7 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
                 )}
                 {kg(m.kg_after, 3)}
                 {m.to_position ? ` · ${m.from_position ? `${m.from_position} → ` : ''}${m.to_position}` : ''}
-                {m.bag_count != null ? ` · ${m.bag_count} bags` : ''}
+                {m.bag_count ? ` · ${m.bag_count} bags` : ''}
                 {m.moisture_pct != null ? ` · ${m.moisture_pct}%` : ''}
                 {m.recorded_by ? ` · ${m.recorded_by}` : ''}
                 {m.note ? ` · ${m.note}` : ''}
@@ -995,7 +995,7 @@ export default function CentralStorePage() {
                           <td className="py-2 pr-3">
                             {b.position ?? <span className="text-honey">not placed</span>}
                             <div className="text-xs text-muted">
-                              {b.bag_count != null ? `${b.bag_count} ${b.bag_type ?? ''} bags` : ''}
+                              {b.bag_count ? `${b.bag_count} ${b.bag_type ?? ''} bags` : ''}
                             </div>
                           </td>
                           <td className="py-2 pr-3 text-right">{kg(b.kg)}</td>

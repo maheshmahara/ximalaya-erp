@@ -256,7 +256,7 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
     const x = await api<Detail>(`/api/procurement/store/batches/${code}`);
     setD(x);
     setPos(x.batch.position_id ?? positions.find((p) => p.active)?.id ?? '');
-    setBags(x.batch.bag_count != null ? String(x.batch.bag_count) : '');
+    setBags(x.batch.bag_count ? String(x.batch.bag_count) : '');
     setBagType(x.batch.bag_type ?? 'Jute');
     setDest(x.batch.next_destination ?? x.batch.suggested_next);
     setPlanDay(x.batch.planned_for ?? '');

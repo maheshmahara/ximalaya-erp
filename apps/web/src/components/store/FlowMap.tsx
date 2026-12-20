@@ -228,7 +228,7 @@ export default function FlowMap({
         </div>
       ) : (
         <div ref={box} className="relative mt-2 overflow-x-auto" onMouseLeave={() => setTip(null)}>
-          <svg viewBox={`0 0 ${W} ${layout.H + 28}`} className="min-w-[720px]" role="img" aria-label={`Coffee flow: ${originLabel} to store positions to next destination`}>
+          <svg viewBox={`0 0 ${W} ${layout.H + 28}`} className="w-full min-w-[720px]" role="img" aria-label={`Coffee flow: ${originLabel} to store positions to next destination`}>
             {/* column headings */}
             {[
               [X_L + N_W / 2, `From · ${originLabel}`],

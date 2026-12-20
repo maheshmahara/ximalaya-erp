@@ -709,7 +709,9 @@ export default function CuppingPage() {
             <section className="glass mt-4 rounded-2xl p-5">
               <h2 className="font-display text-xl text-ink">1 · Send samples to the QC grader</h2>
               {o.eligible.length === 0 ? (
-                <p className="mt-2 text-sm text-muted">Every roast has a sample. New roasts appear here.</p>
+                <p className="mt-2 text-sm text-muted">
+                  {o.samples.length ? 'Every roast has a sample. New roasts appear here.' : 'No roasted coffee yet — record a roast in Roasting and it appears here.'}
+                </p>
               ) : (
                 <>
                   <div className="mt-3 divide-y divide-line overflow-hidden rounded-xl border border-line bg-white">

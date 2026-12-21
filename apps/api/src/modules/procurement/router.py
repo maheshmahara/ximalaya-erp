@@ -18,6 +18,7 @@ from apps.api.src.modules.procurement.roasting import router as roasting_router
 from apps.api.src.modules.procurement.roaster_live import router as roaster_live_router
 from apps.api.src.modules.procurement.cupping import router as cupping_router
 from apps.api.src.modules.procurement.packing import router as packing_router
+from apps.api.src.modules.procurement.hub import router as hub_router
 
 router = APIRouter(prefix="/procurement", tags=["Procurement & Inbound QC"])
 router.include_router(payments_router)
@@ -29,6 +30,7 @@ router.include_router(roasting_router)
 router.include_router(roaster_live_router)
 router.include_router(cupping_router)
 router.include_router(packing_router)
+router.include_router(hub_router)
 
 
 @router.post("/intakes", response_model=IntakeRecordResponse, status_code=status.HTTP_201_CREATED)

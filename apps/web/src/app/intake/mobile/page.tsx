@@ -81,6 +81,12 @@ const STEPS = ['Farmer', 'Weigh', 'Quality', 'Confirm'];
 const rs = (n: number) => `रु ${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const r = (n: number, d: number) => Number(n.toFixed(d));
 
+interface BoardPrice {
+  product: string;
+  min: number;
+  max: number;
+}
+
 function readCache<T>(key: string, fallback: T): T {
   try {
     const v = localStorage.getItem(key);
@@ -493,6 +499,7 @@ export default function FieldIntakePage() {
   const [moistInput, setMoistInput] = useState('');
   const [rateInput, setRateInput] = useState(''); // agreed rate रु/kg, typed at the field
   const [rateHint, setRateHint] = useState<string | null>(null);
+  const [board, setBoard] = useState<BoardPrice[]>([]);
   const agreedRate = parseFloat(rateInput) || 0;
   const [payMethod, setPayMethod] = useState<PayMethod>('CASH');
   const [payRef, setPayRef] = useState('');
@@ -554,6 +561,18 @@ export default function FieldIntakePage() {
       setListNote(list.length ? null : 'No farmers are registered yet.');
     } catch {
       setListNote(cached.length ? 'Offline: showing the farmer list saved on this tablet.' : 'Farmer list not available. Connect once to download it.');
+    }
+    // the price board (reference range per product), kept on the tablet for offline days
+    setBoard(readCache<BoardPrice[]>('xcc_price_board', []));
+    try {
+      const res = await fetch('/api/procurement/hub/prices/current');
+      if (res.ok) {
+        const b: BoardPrice[] = await res.json();
+        setBoard(b);
+        writeCache('xcc_price_board', b);
+      }
+    } catch {
+      /* offline: keep the saved board */
     }
   }, []);
 
@@ -1243,6 +1262,17 @@ export default function FieldIntakePage() {
                 <span className="mt-2 block text-xs text-muted">
                   {agreedRate > 0 ? rateHint ?? 'Rate agreed with the farmer at the field.' : 'Enter the rate you agreed with the farmer.'}
                 </span>
+                {(() => {
+                  const b = board.find((x) => x.product === variety);
+                  if (!b) return null;
+                  const out = agreedRate > 0 && (agreedRate < b.min || agreedRate > b.max);
+                  return (
+                    <span className={`mt-1 block rounded-lg px-2 py-1 text-xs ${out ? 'bg-honey-soft font-semibold text-honey' : 'text-muted'}`}>
+                      Price board today: रु {b.min}–{b.max}/kg
+                      {out ? (agreedRate > b.max ? ' — this rate is above the board. Check before saving.' : ' — this rate is below the board.') : ''}
+                    </span>
+                  );
+                })()}
               </label>
               <div className="mt-4 flex items-baseline justify-between border-t border-gold/25 pt-4">
                 <span className="text-ink">Delivery value</span>

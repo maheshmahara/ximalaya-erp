@@ -504,6 +504,26 @@ class Adjust(BaseModel):
 
 @router.post("/batches/{code}/adjust")
 async def adjust(code: str, body: Adjust, db: AsyncSession = Depends(get_db_session)):
+    """A correction above the admin's limit is saved as a request and done when approved."""
+    from apps.api.src.modules.procurement.governance import setting, request_approval
+    limit = (await setting(db, "approvals"))["stock_adjust_kg"]
+    if limit is not None and abs(float(body.kg_change)) > float(limit):
+        seen = (await db.execute(text("SELECT code FROM approvals WHERE payload->'body'->>'client_ref' = :c"), {"c": body.client_ref})).scalar()
+        if seen:
+            return {"status": "pending_approval", "approval": seen}
+        b = await lock_batch(db, code)
+        apr = await request_approval(
+            db, kind="STOCK_ADJUST", mode="HOLD", ref_code=code,
+            title=f"{'Remove' if body.kg_change < 0 else 'Add'} {abs(float(body.kg_change)):g} kg on {code} ({body.reason.replace('_', ' ').lower()})",
+            detail=f"Book {float(b['kg']):g} kg → {float(b['kg']) + float(body.kg_change):g} kg. Limit {float(limit):g} kg." + (f" Note: {body.note}" if body.note else ""),
+            payload={"code": code, "body": json.loads(body.model_dump_json())}, requested_by=body.recorded_by)
+        await db.commit()
+        return {"status": "pending_approval", "approval": apr,
+                "message": f"A change above {float(limit):g} kg waits for an admin to approve it ({apr})."}
+    return await adjust_now(code, body, db)
+
+
+async def adjust_now(code: str, body: Adjust, db: AsyncSession):
     if await already(db, body.client_ref):
         return {"status": "already recorded"}
     if body.kg_change == 0:
@@ -542,14 +562,28 @@ class StockCount(BaseModel):
 @router.post("/stock-count")
 async def stock_count(body: StockCount, db: AsyncSession = Depends(get_db_session)):
     """Physical count: set each batch to the counted weight; differences are logged."""
-    if await already(db, f"{body.client_ref}-0"):
+    from apps.api.src.modules.procurement.governance import setting, request_approval
+    if await already(db, f"{body.client_ref}-0") or (await db.execute(
+            text("SELECT 1 FROM approvals WHERE payload->>'count_ref' = :c LIMIT 1"), {"c": body.client_ref})).scalar():
         return {"status": "already recorded"}
+    limit = (await setting(db, "approvals"))["stock_adjust_kg"]
     out = []
+    held = []
     for i, line in enumerate(body.lines):
         b = await lock_batch(db, line.batch_code)
         if b["status"] != "IN_STOCK":
             raise HTTPException(status_code=409, detail=f"{line.batch_code} is no longer in stock.")
         diff = (line.counted_kg - Decimal(b["kg"])).quantize(KG)
+        if limit is not None and abs(float(diff)) > float(limit):
+            apr = await request_approval(
+                db, kind="STOCK_COUNT", mode="HOLD", ref_code=line.batch_code,
+                title=f"Count of {line.batch_code}: {float(line.counted_kg):g} kg, book says {float(b['kg']):g} kg ({float(diff):+g} kg)",
+                detail=f"Difference above {float(limit):g} kg. The book is set to the count when approved." + (f" Note: {body.note}" if body.note else ""),
+                payload={"count_ref": body.client_ref, "batch_code": line.batch_code, "counted_kg": float(line.counted_kg),
+                         "book_kg": float(b["kg"]), "bag_count": line.bag_count, "by": body.recorded_by, "note": body.note},
+                requested_by=body.recorded_by)
+            held.append({"batch_code": line.batch_code, "difference_kg": float(diff), "approval": apr})
+            continue
         await db.execute(text("""
             UPDATE stock_batches SET kg = CAST(:kg AS numeric), bag_count = COALESCE(CAST(:bags AS int), bag_count),
                    status = CASE WHEN CAST(:kg AS numeric) = 0 THEN 'USED' ELSE status END
@@ -560,5 +594,5 @@ async def stock_count(body: StockCount, db: AsyncSession = Depends(get_db_sessio
         out.append({"batch_code": line.batch_code, "book_kg": float(b["kg"]), "counted_kg": float(line.counted_kg),
                     "difference_kg": float(diff)})
     await db.commit()
-    return {"status": "counted", "lines": out,
+    return {"status": "counted", "lines": out, "held_for_approval": held,
             "total_difference_kg": round(sum(x["difference_kg"] for x in out), 3)}

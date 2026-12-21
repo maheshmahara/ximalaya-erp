@@ -12,6 +12,7 @@ from apps.api.src.modules.roasting.ws_router import ws_router
 from apps.api.src.modules.roasting.router import router as roasting_router
 from apps.api.src.modules.packaging.router import router as packaging_router
 from apps.api.src.modules.compliance.router import router as compliance_router
+from apps.api.src.modules.procurement.admin import router as admin_router
 
 app = FastAPI(
     title="Ximalaya Coffee ERP API",
@@ -60,3 +61,5 @@ app.include_router(compliance_router, prefix="/api")
 app.include_router(procurement_advanced_router)
 # Field intake: /api/procurement/intakes, /api/procurement/suppliers
 app.include_router(procurement_intake_router, prefix="/api")
+# Admin panel: /api/admin/...
+app.include_router(admin_router, prefix="/api")

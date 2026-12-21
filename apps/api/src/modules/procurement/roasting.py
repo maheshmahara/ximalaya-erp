@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.src.core.database import get_db_session
+from apps.api.src.modules.procurement.governance import setting, request_approval
 from apps.api.src.modules.procurement.store import default_store
 from apps.api.src.modules.procurement.transfers import next_code
 
@@ -160,9 +161,10 @@ async def overview(db: AsyncSession = Depends(get_db_session)):
     week = now - timedelta(days=7)
     today = (now + timedelta(hours=5, minutes=45)).date()
     in_week = [r for r in roasts if r["roasted_at"] >= week]
+    lim = await setting(db, "limits")
     return {
-        "roaster": {"name": ROASTER, "capacity_kg": float(CAPACITY_KG), "max_charge_kg": float(MAX_CHARGE_KG)},
-        "levels": LEVELS, "rest_days": REST_DAYS,
+        "roaster": {"name": ROASTER, "capacity_kg": float(lim["roaster_capacity_kg"]), "max_charge_kg": float(lim["roaster_max_charge_kg"])},
+        "levels": LEVELS, "rest_days": int(lim["rest_days"]),
         "profiles": sorted({r["profile"] for r in roasts if r["profile"]}),
         "green": [{"code": g["code"], "kind": g["kind"], "kg": float(g["kg"]), "grade": g["grade"], "process_method": g["process_method"],
                    "moisture": f(g["last_moisture_pct"]), "position": g["position"], "mill_run": g["mill_run"],
@@ -244,8 +246,10 @@ async def record(body: RoastIn, db: AsyncSession = Depends(get_db_session)):
             raise HTTPException(status_code=422, detail=f"{i.batch_code} has only {float(b['kg']):g} kg.")
     green = sum(q(i.kg) for i in body.inputs)
     roasted = q(body.roasted_kg)
-    if green > MAX_CHARGE_KG:
-        raise HTTPException(status_code=422, detail=f"{float(green):g} kg is more than the roaster holds ({float(CAPACITY_KG):g} kg). Split it into several roasts.")
+    lim = await setting(db, "limits")
+    REST_DAYS = int(lim["rest_days"])
+    if green > Decimal(str(lim["roaster_max_charge_kg"])):
+        raise HTTPException(status_code=422, detail=f"{float(green):g} kg is more than the roaster holds ({float(lim['roaster_capacity_kg']):g} kg). Split it into several roasts.")
     if roasted >= green:
         raise HTTPException(status_code=422, detail="Roasted weight must be less than the green weight that went in.")
     loss = ((green - roasted) / green * 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -326,6 +330,16 @@ async def record(body: RoastIn, db: AsyncSession = Depends(get_db_session)):
     """), {"b": out_id, "kg": roasted, "pos": body.position_id, "note": f"Roasted in {code} ({LEVELS[body.level]})",
            "by": body.operator, "ref": f"roast-{body.client_ref}", "at": at})
     await db.commit()
+    # unusual roast loss for the level -> flagged for the admin
+    usual = (await setting(db, "roast_loss")).get(body.level)
+    tol = (await setting(db, "approvals"))["roast_loss_tolerance_pts"]
+    if usual is not None and tol is not None and abs(float(loss) - float(usual)) > float(tol):
+        await request_approval(
+            db, kind="ROAST_LOSS", mode="REVIEW", ref_code=code,
+            title=f"Roast loss {float(loss):g} % on {code} ({LEVELS[body.level].lower()}, usual {float(usual):g} %)",
+            detail=f"{float(green):g} kg green → {float(roasted):g} kg roasted. Check the scale, or the level recorded.",
+            payload={"loss": float(loss), "usual": float(usual), "level": body.level}, requested_by=body.operator)
+        await db.commit()
     return {"code": code, "batch": bcode, "green_kg": float(green), "roasted_kg": float(roasted), "loss_pct": float(loss),
             "dtr_pct": f(dtr), "ready_on": (at + timedelta(days=REST_DAYS)).isoformat()}
 

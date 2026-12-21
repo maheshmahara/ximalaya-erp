@@ -261,11 +261,14 @@ function FinalForm({ s, session, onDone }: { s: SessSample; session: Session; on
     setBusy(true);
     setErr(null);
     try {
-      await api(`/api/procurement/cupping/samples/${s.code}/final`, {
+      const r = await api<{ pending_approval?: string }>(`/api/procurement/cupping/samples/${s.code}/final`, {
         method: 'POST',
         body: JSON.stringify({ session_code: session.code, final_score: v, notes, recommended_use: use || null, approved, comment: comment || null, decided_by: session.grader }),
       });
-      onDone(`Sample ${s.blind} (${s.batch}): final ${v.toFixed(2)}${approved ? ', approved for packing' : ', not approved'}.`);
+      onDone(
+        `Sample ${s.blind} (${s.batch}): final ${v.toFixed(2)}${approved ? ', approved' : ', not approved'}.` +
+          (r?.pending_approval ? ` Released for packing when an admin approves it (${r.pending_approval}).` : ''),
+      );
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'failed');
     } finally {

@@ -44,11 +44,6 @@ export default function LoginModal() {
     }
   };
 
-  const setPreset = (roleEmail: string, rolePass: string) => {
-    setEmail(roleEmail);
-    setPassword(rolePass);
-    setError("");
-  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
@@ -110,32 +105,6 @@ export default function LoginModal() {
           </button>
         </form>
 
-        <div className="mt-6 border-t border-neutral-800 pt-4">
-          <p className="text-xs text-neutral-400 mb-2 font-medium">Quick Credentials (Demo / Testing):</p>
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={() => setPreset("operator.wh1@ximalayacoffee.com", "OperatorPass_2083!")}
-              className="rounded bg-neutral-800 hover:bg-neutral-700 px-2 py-1 text-xs text-neutral-300 font-mono transition"
-            >
-              Operator
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreset("manager.ruru@ximalayacoffee.com", "ManagerPass_2083!")}
-              className="rounded bg-neutral-800 hover:bg-neutral-700 px-2 py-1 text-xs text-neutral-300 font-mono transition"
-            >
-              Manager
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreset("admin@ximalayacoffee.com", "AdminProductionPass_2083!")}
-              className="rounded bg-neutral-800 hover:bg-neutral-700 px-2 py-1 text-xs text-neutral-300 font-mono transition"
-            >
-              Admin
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );

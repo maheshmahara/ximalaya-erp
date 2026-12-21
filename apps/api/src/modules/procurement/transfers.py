@@ -337,9 +337,19 @@ async def receive(consignment_id: UUID, body: ReceiveIn, db: AsyncSession = Depe
         UPDATE consignments SET status = 'RECEIVED', received_at = :at, received_by = :by, receive_note = :note
         WHERE id = :c
     """), {"at": now, "by": body.received_by, "note": body.note, "c": consignment_id})
-    await db.commit()
     sent = sum((Decimal(i["sent_kg"]) for i in items), Decimal("0"))
     recv = sum((given[str(i["intake_lot_id"])].received_kg for i in items), Decimal("0"))
+    from apps.api.src.modules.procurement.governance import setting, request_approval
+    lim = (await setting(db, "approvals"))["transfer_loss_pct"]
+    if sent and lim is not None and (sent - recv) / sent * 100 > Decimal(str(lim)):
+        pct = float((sent - recv) / sent * 100)
+        await request_approval(
+            db, kind="TRANSFER_LOSS", mode="REVIEW", ref_code=c["code"],
+            title=f"{float(sent - recv):g} kg ({pct:.1f} %) lost on the road on {c['code']}",
+            detail=f"Sent {float(sent):g} kg, arrived {float(recv):g} kg. Limit {float(lim):g} %. Check the truck and the scale."
+                   + (f" Note: {body.note}" if body.note else ""),
+            payload={"sent": float(sent), "received": float(recv)}, requested_by=body.received_by)
+    await db.commit()
     return {"code": c["code"], "status": "received", "sent_kg": float(sent), "received_kg": float(recv),
             "loss_kg": float(sent - recv), "loss_pct": float(((sent - recv) / sent * 100).quantize(Decimal("0.1"))) if sent else 0,
             "batches": batches}

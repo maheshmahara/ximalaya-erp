@@ -140,3 +140,63 @@ body {
   font-weight: 600;
   line-height: 16px;
 }
+
+/* ---------------------------------------------------------------------------
+   Admin panel: dark frosted glass over a night backdrop with soft colour light.
+--------------------------------------------------------------------------- */
+.admin-stage {
+  background:
+    radial-gradient(48rem 30rem at 8% -8%, rgba(212, 156, 61, 0.32), transparent 62%),
+    radial-gradient(40rem 26rem at 100% 12%, rgba(46, 139, 87, 0.22), transparent 60%),
+    radial-gradient(42rem 30rem at 70% 105%, rgba(200, 69, 59, 0.2), transparent 62%),
+    radial-gradient(36rem 26rem at 0% 90%, rgba(37, 125, 224, 0.16), transparent 62%),
+    linear-gradient(160deg, #17161a 0%, #1e1d21 45%, #141317 100%);
+  color: #ece7df;
+}
+.aglass {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 20px 44px -24px rgba(0, 0, 0, 0.7);
+}
+.aglass-strong {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.07));
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  backdrop-filter: blur(26px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.ainput {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f4efe7;
+}
+.ainput:focus {
+  outline: none;
+  border-color: #d49c3d;
+}
+.ainput::placeholder {
+  color: rgba(236, 231, 223, 0.45);
+}
+@keyframes dfd-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+.dfd-live {
+  animation: dfd-flow 1.1s linear infinite;
+}
+@keyframes dfd-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+.dfd-pulse {
+  animation: dfd-pulse 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dfd-live, .dfd-pulse {
+    animation: none;
+  }
+}

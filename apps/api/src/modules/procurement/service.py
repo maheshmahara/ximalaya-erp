@@ -9,6 +9,7 @@ from sqlalchemy import text
 from apps.api.src.modules.procurement.schemas import IntakeCreateRequest, QCInspectionSubmission
 from apps.workers.tasks import send_intake_receipt_sms
 from apps.api.src.modules.procurement.payments import settle_at_intake, LOT_PAID_SQL
+from apps.api.src.modules.procurement.governance import setting, check_rate
 
 # Moisture (M1 meter) and defect limits for the dry products.
 # Mirror of DRY_RULES in apps/web/src/lib/grading.ts: change both together.
@@ -52,6 +53,8 @@ class ProcurementEngine:
         if not supp_row:
             raise HTTPException(status_code=404, detail="Registered Supplier ID not found.")
 
+        g = await setting(self.db, "grade_rules")
+        a_plus, b_x, c_x = Decimal(str(g["a_premium_npr"])), Decimal(str(g["b_factor"])), Decimal(str(g["c_factor"]))
         now_utc = datetime.now(timezone.utc)
         elapsed_hours = (now_utc - req.harvest_timestamp).total_seconds() / 3600.0
         is_transit_overdue = elapsed_hours > 8.0
@@ -83,23 +86,23 @@ class ProcurementEngine:
                     status_tag = "DRY_SPECIALTY_ELIGIBLE"
                 elif in_b and req.defect_pct <= rule["defect_b"]:
                     assigned_grade = "GRADE_B"
-                    final_rate = (req.base_rate_npr * Decimal("0.90")).quantize(Decimal("0.01"))
+                    final_rate = (req.base_rate_npr * b_x).quantize(Decimal("0.01"))
                     status_tag = "STANDARD_COMMERCIAL"
                 else:
                     assigned_grade = "GRADE_C"
-                    final_rate = (req.base_rate_npr * Decimal("0.75")).quantize(Decimal("0.01"))
+                    final_rate = (req.base_rate_npr * c_x).quantize(Decimal("0.01"))
                     status_tag = "NEEDS_REDRYING" if moisture_pct > rule["moist_b"][1] else "REJECT_BULK_ONLY"
         elif not is_transit_overdue and req.brix_reading >= Decimal("18.0") and req.floaters_pct <= Decimal("5.0") and req.defect_pct <= Decimal("3.0"):
             assigned_grade = "GRADE_A"
-            final_rate = req.base_rate_npr + Decimal("8.00")
+            final_rate = req.base_rate_npr + a_plus
             status_tag = "WET_MILL_SPECIALTY_ELIGIBLE"
         elif req.brix_reading >= Decimal("15.0") and req.floaters_pct <= Decimal("12.0"):
             assigned_grade = "GRADE_B"
-            final_rate = (req.base_rate_npr * Decimal("0.90")).quantize(Decimal("0.01"))
+            final_rate = (req.base_rate_npr * b_x).quantize(Decimal("0.01"))
             status_tag = "STANDARD_COMMERCIAL"
         else:
             assigned_grade = "GRADE_C"
-            final_rate = (req.base_rate_npr * Decimal("0.75")).quantize(Decimal("0.01"))
+            final_rate = (req.base_rate_npr * c_x).quantize(Decimal("0.01"))
             status_tag = "REJECT_BULK_ONLY"
 
         if is_transit_overdue:
@@ -144,6 +147,9 @@ class ProcurementEngine:
             "moisture_readings": json.dumps([float(m) for m in readings]) if readings else None,
         })
         lot_id = result.scalar()
+        # a rate outside the price board is flagged for the admin; paying it later waits for approval
+        await check_rate(self.db, lot_code=master_lot_code, product=req.raw_variety, rate=float(final_rate),
+                         kg=float(net_kg), farmer=supp_row["full_name"], by=operator_username)
         settlement = {}
         if req.payment is not None:
             settlement = await settle_at_intake(

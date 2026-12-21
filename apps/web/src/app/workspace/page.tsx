@@ -372,7 +372,7 @@ function MillStartForm({ t, done, fail }: FormProps) {
   const wet = t.prefill.kind === 'WET';
   return (
     <>
-      {wet && <Chips label="Process" options={METHODS} value={method} onChange={setMethod} />}
+      {wet && <Chips label="Process" options={METHODS.filter(([k]) => !t.data.methods || (t.data.methods as string[]).includes(k))} value={method} onChange={setMethod} />}
       <div className="mt-3 grid grid-cols-[1fr_auto] items-end gap-2">
         <Stepper big label="Kilograms to mill" value={amount} step={1} max={max} min={0.1} unit="kg" onChange={setAmount} />
         <div className="flex gap-1">
@@ -515,7 +515,7 @@ function FinishForm({ t, done, fail }: FormProps) {
 }
 
 function RoastForm({ t, done, fail }: FormProps) {
-  const max = Math.min(2.2, t.data.max_kg as number);
+  const max = t.data.max_kg as number;
   const lossBy = t.data.loss_by_level as Record<string, number>;
   const [green, setGreen] = useState<number>(t.prefill.kg);
   const [level, setLevel] = useState<string>(t.prefill.level);
@@ -660,7 +660,7 @@ function FinalForm({ t, done, fail }: FormProps) {
         disabled={score == null}
         onClick={() =>
           run(async () => {
-            await post(`/api/procurement/cupping/samples/${t.codes[0]}/final`, {
+            const r = await post(`/api/procurement/cupping/samples/${t.codes[0]}/final`, {
               session_code: t.data.session ?? null,
               final_score: score,
               notes: t.prefill.notes ?? [],
@@ -668,7 +668,11 @@ function FinalForm({ t, done, fail }: FormProps) {
               approved: ok,
               decided_by: by || null,
             });
-            done(`${t.codes[1]} scored ${score}${ok ? ' and approved for packing' : ', not approved'}.`, [t.codes[1]]);
+            done(
+              `${t.codes[1]} scored ${score}${ok ? ', approved' : ', not approved'}.` +
+                (r.pending_approval ? ` It is released for packing when an admin approves it (${r.pending_approval}).` : ''),
+              [t.codes[1]],
+            );
           }, fail)
         }
       >
@@ -788,6 +792,8 @@ function Card({ t, w, open, onToggle, done, highlight }: { t: Task; w: Work; ope
               }}
               fail={setErr}
             />
+          ) : t.type === 'wait' && t.data.admin ? (
+            <p className="text-sm text-muted">The cupping result is in. An admin approves it in the Admin panel, then it comes back here ready to pack.</p>
           ) : t.type === 'wait' ? (
             <p className="text-sm text-muted">
               Resting until{' '}

@@ -372,6 +372,23 @@ async def finalize(code: str, body: FinalIn, db: AsyncSession = Depends(get_db_s
     """), {"s": smp["id"], "sess": sess, "f": round(body.final_score, 2), "g": g, "n": notes, "u": body.recommended_use,
            "a": body.approved, "c": body.comment, "by": body.decided_by})
     await db.execute(text("UPDATE cupping_samples SET status = 'FINAL' WHERE id = :s"), {"s": smp["id"]})
+    from apps.api.src.modules.procurement.governance import setting, request_approval
+    if (await setting(db, "approvals"))["cupping_needs_admin"]:
+        # the batch is released for packing only when an admin approves the result
+        bcode = (await db.execute(text("SELECT code FROM stock_batches WHERE id = :b"), {"b": smp["batch_id"]})).scalar()
+        await db.execute(text("UPDATE approvals SET status = 'REJECTED', decision_note = 'Replaced by a newer result', decided_at = now() "
+                              "WHERE kind = 'CUPPING' AND status = 'PENDING' AND payload->>'sample' = :c"), {"c": code})
+        apr = await request_approval(
+            db, kind="CUPPING", mode="HOLD", ref_code=bcode, amount=None, requested_by=body.decided_by,
+            title=f"Cupping {round(body.final_score, 2):g} ({g.replace('_', ' ').lower()}) on {bcode}: grader says "
+                  f"{'approve for packing' if body.approved else 'do not pack'}",
+            detail=(", ".join(notes) + ". " if notes else "") + (f"Best for {body.recommended_use.lower()}. " if body.recommended_use else "")
+                   + (body.comment or ""),
+            payload={"sample": code, "batch_id": str(smp["batch_id"]), "score": round(body.final_score, 2), "notes": notes,
+                     "approved": body.approved})
+        await db.commit()
+        return {"code": code, "final_score": round(body.final_score, 2), "grade": g, "approved": body.approved,
+                "pending_approval": apr}
     # the result travels with the roasted batch, for packing and labels
     await db.execute(text("UPDATE stock_batches SET cup_score = :f, cup_notes = :n, cup_approved = :a WHERE id = :b"),
                      {"f": round(body.final_score, 2), "n": notes, "a": body.approved, "b": smp["batch_id"]})

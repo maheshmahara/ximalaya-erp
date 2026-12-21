@@ -162,7 +162,8 @@ async def overview(db: AsyncSession = Depends(get_db_session)):
                 else:
                     sa = age_days(b["sample_at"]) or 0
                     att = f"Sample out {sa:.0f} days without a final score" if sa > 7 else None
-                    title = "Sample with the grader" if b["sample_status"] == "SENT" else "Being cupped"
+                    title = ("Result waits for admin approval" if b["sample_status"] == "FINAL"
+                             else "Sample with the grader" if b["sample_status"] == "SENT" else "Being cupped")
                 out["cupping"].append(item(b["code"], title, sub, b["kg"], since, b["product"], att, extra))
 
     # 4/5. Mill runs in progress
@@ -569,6 +570,11 @@ async def work(db: AsyncSession = Depends(get_db_session)):
     q = lambda sql, p=None: db.execute(text(sql), p or {})
     now = now_utc()
     tasks: List[dict] = []
+    from apps.api.src.modules.procurement.governance import setting
+    yields_f = await setting(db, "yields")
+    loss_f = await setting(db, "roast_loss")
+    proc = await setting(db, "process")
+    lim = await setting(db, "limits")
 
     locations = [dict(r) | {"id": str(r["id"])} for r in (await q(
         "SELECT id, name, kind FROM stock_locations WHERE active ORDER BY array_position(ARRAY['COLLECTION_POINT','WET_MILL','STORE','DRY_MILL'], kind::text), name"
@@ -639,7 +645,7 @@ async def work(db: AsyncSession = Depends(get_db_session)):
         ORDER BY (b.product = 'RED_CHERRY') DESC, b.created_at
     """)).mappings().all()
     for b in raw:
-        red = b["product"] == "RED_CHERRY"
+        red = proc["routing"].get(b["product"], "DRY") == "WET"
         a = age_days(b["t"]) or 0
         tasks.append(_task(
             f"mill:{b['code']}", "mill_start", "raw", [b["code"]],
@@ -647,8 +653,10 @@ async def work(db: AsyncSession = Depends(get_db_session)):
             " · ".join(x for x in (b["code"], b["loc"], b["pos"], b["m"] is not None and f"{f(b['m'])} % moisture") if x),
             b["kg"], b["t"], b["product"], "Red cherry over a day old" if red and a > 1 else None,
             "Start processing" if red else "Start milling",
-            {"kind": "WET" if red else "DRY", "method": (last_method or "WASHED") if red else None, "kg": f(b["kg"])},
-            {"max_kg": f(b["kg"])},
+            {"kind": "WET" if red else "DRY",
+             "method": ((last_method if last_method in proc["wet_methods"] else None) or (proc["wet_methods"] or ["WASHED"])[0]) if red else None,
+             "kg": f(b["kg"])},
+            {"max_kg": f(b["kg"]), "methods": proc["wet_methods"]},
         ))
 
     # --- 4/5. mill runs under way
@@ -695,7 +703,7 @@ async def work(db: AsyncSession = Depends(get_db_session)):
                 split = {h["grade"]: float(h["kg"]) / float(ins) for h in hist}
                 learned = True
             else:
-                split = DEFAULT_SPLIT.get(key, {})
+                split = yields_f.get(f"{key[0]}:{key[1]}") or DEFAULT_SPLIT.get(key, {})
                 learned = False
             base_kg = f(r["checked_kg"]) or f(r["input_kg"])
             tasks.append(_task(
@@ -717,13 +725,14 @@ async def work(db: AsyncSession = Depends(get_db_session)):
     """)).mappings().all()
     level = (lastr or {}).get("level") or "MEDIUM"
     for b in green:
-        charge = round(min(2.0, f(b["kg"])), 2)
+        charge = round(min(float(lim["roaster_capacity_kg"]), f(b["kg"])), 2)
         tasks.append(_task(
             f"roast:{b['code']}", "roast", "green", [b["code"]], f"Roast {nice(b['grade']) or 'green beans'}",
             " · ".join(x for x in (b["code"], b["process_method"] and nice(b["process_method"]), b["loc"], b["pos"]) if x),
             b["kg"], b["t"], "GREEN_BEANS", None, "Record a roast",
-            {"kg": charge, "level": level, "loss_pct": loss_by.get(level) or LEVEL_LOSS[level], "operator": (lastr or {}).get("operator") or ""},
-            {"max_kg": f(b["kg"]), "loss_by_level": {k: loss_by.get(k) or v for k, v in LEVEL_LOSS.items()}},
+            {"kg": charge, "level": level, "loss_pct": loss_f.get(level) or LEVEL_LOSS[level], "operator": (lastr or {}).get("operator") or ""},
+            {"max_kg": min(f(b["kg"]), float(lim["roaster_max_charge_kg"])), "loss_by_level": {k: loss_f.get(k) or v for k, v in LEVEL_LOSS.items()},
+             "history_loss": loss_by},
         ))
 
     # --- 7/8. roasted coffee: resting, sample, cupping result
@@ -767,6 +776,9 @@ async def work(db: AsyncSession = Depends(get_db_session)):
             tasks.append(_task(f"wait:{b['code']}", "rejected", "cupping", [b["code"]], "Not approved at cupping",
                                f"{sub} · score {f(b['cup_score'])}", b["kg"], b["roasted_at"], "ROASTED_BEANS",
                                "Decide: blend, sell as second grade or roast again", None, {}, {}))
+        elif b["sample"] is not None and (await q("SELECT status FROM cupping_samples WHERE code = :c", {"c": b["sample"]})).scalar() == "FINAL":
+            tasks.append(_task(f"wait:{b['code']}", "wait", "cupping", [b["code"]], "Cupping result waits for admin approval",
+                               sub, b["kg"], b["roasted_at"], "ROASTED_BEANS", None, None, {}, {"admin": True}))
         elif b["sample"] is None:
             tasks.append(_task(
                 f"sample:{b['code']}", "sample", "rest" if resting else "cupping", [b["code"]], "Send a sample to the QC grader", sub, b["kg"], b["roasted_at"],

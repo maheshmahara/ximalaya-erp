@@ -3,6 +3,7 @@
 All amounts are NPR. A delivery (intake lot) is owed its total_payout_npr; it is settled by
 DELIVERY payments and ADVANCE_RECOVERY deductions. See migration 007 for the ledger rules.
 """
+import json
 from datetime import datetime
 from decimal import Decimal
 from typing import List, Literal, Optional
@@ -116,7 +117,9 @@ async def list_unpaid(db: AsyncSession = Depends(get_db_session)):
                l.id AS lot_id, l.master_lot_code, l.intake_timestamp, l.raw_variety, l.net_weight_kg,
                l.rate_per_kg_npr, l.total_payout_npr, COALESCE(p.paid, 0) AS paid,
                l.total_payout_npr - COALESCE(p.paid, 0) AS due,
-               COALESCE(a.outstanding, 0) AS advance_outstanding
+               COALESCE(a.outstanding, 0) AS advance_outstanding,
+               (SELECT ap.code FROM approvals ap WHERE ap.kind = 'RATE' AND ap.status <> 'APPROVED'
+                 AND ap.ref_code = l.master_lot_code LIMIT 1) AS held
         FROM intake_lots l
         JOIN suppliers s ON s.id = l.supplier_id
         LEFT JOIN ({LOT_PAID_SQL}) p ON p.intake_lot_id = l.id
@@ -141,6 +144,7 @@ async def list_unpaid(db: AsyncSession = Depends(get_db_session)):
             "intake_timestamp": r["intake_timestamp"].isoformat(), "product": r["raw_variety"],
             "net_kg": float(r["net_weight_kg"]), "rate": float(r["rate_per_kg_npr"]),
             "payout": float(r["total_payout_npr"]), "paid": float(r["paid"]), "due": float(r["due"]),
+            "held_for_approval": r["held"],
         })
     for v in out.values():
         v["total_due"] = round(v["total_due"], 2)
@@ -192,7 +196,32 @@ async def ledger(days: int = Query(1, ge=1, le=366), db: AsyncSession = Depends(
 
 @router.post("", status_code=201)
 async def record_payment(p: PaymentCreate, db: AsyncSession = Depends(get_db_session)):
-    """Pay later for deliveries, give an advance, or settle deliveries from an advance."""
+    """Pay later for deliveries, give an advance, or settle deliveries from an advance.
+    Above the admin's limit the payment is saved as a request and only paid when approved."""
+    from apps.api.src.modules.procurement.governance import setting, request_approval
+    rules = await setting(db, "approvals")
+    limit = rules["advance_limit_npr"] if p.kind == "ADVANCE" else rules["payment_limit_npr"]
+    if p.kind != "ADVANCE_RECOVERY" and limit is not None and float(p.amount_npr) > float(limit):
+        seen = (await db.execute(text("SELECT code FROM approvals WHERE payload->>'client_ref' = :c"), {"c": p.client_ref})).scalar()
+        if seen:
+            return {"status": "pending_approval", "approval": seen}
+        name = (await db.execute(text("SELECT full_name FROM suppliers WHERE id = :s"), {"s": p.supplier_id})).scalar()
+        if not name:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+        what = "Advance" if p.kind == "ADVANCE" else "Payment"
+        code = await request_approval(
+            db, kind="ADVANCE" if p.kind == "ADVANCE" else "PAYMENT", mode="HOLD", ref_code=None, amount=p.amount_npr,
+            title=f"{what} of रु {float(p.amount_npr):,.0f} to {name} by {p.method.lower()}",
+            detail=f"Above the limit of रु {float(limit):,.0f}. It is paid when approved." + (f" Note: {p.note}" if p.note else ""),
+            payload=json.loads(p.model_dump_json()), requested_by="office")
+        await db.commit()
+        return {"status": "pending_approval", "approval": code,
+                "message": f"{what} above रु {float(limit):,.0f} waits for an admin to approve it ({code})."}
+    return await pay_now(p, db)
+
+
+async def pay_now(p: PaymentCreate, db: AsyncSession):
+    """Records the payment (used directly, and by the admin when approving a held payment)."""
     exists = (await db.execute(text("SELECT 1 FROM farmer_payments WHERE client_ref LIKE :c || '%' LIMIT 1"),
                                {"c": p.client_ref})).scalar()
     if exists:
@@ -217,6 +246,13 @@ async def record_payment(p: PaymentCreate, db: AsyncSession = Depends(get_db_ses
             raise HTTPException(status_code=422, detail=f"Only रु {avail} of advance is outstanding.")
 
     lots = await unpaid_lots(db, p.supplier_id, p.lot_ids)
+    held = (await db.execute(text("""
+        SELECT ref_code FROM approvals WHERE kind = 'RATE' AND status <> 'APPROVED' AND ref_code = ANY(:c)
+    """), {"c": [l["master_lot_code"] for l in lots]})).scalars().all()
+    if held:
+        if p.lot_ids:
+            raise HTTPException(status_code=422, detail=f"The rate on {', '.join(held[:3])} is outside the price board and waits for admin approval.")
+        lots = [l for l in lots if l["master_lot_code"] not in held]
     total_due = sum((Decimal(l["due"]) for l in lots), Decimal("0"))
     if p.amount_npr > total_due:
         raise HTTPException(status_code=422, detail=f"Only रु {total_due} is due on these deliveries.")

@@ -279,12 +279,12 @@ function BatchPanel({ code, positions, onDone }: { code: string; positions: Posi
     setBusy(true);
     setErr(null);
     try {
-      await api(url, { method: 'POST', body: JSON.stringify({ client_ref: newRef('st'), ...body }) });
+      const r = await api<{ status?: string; message?: string }>(url, { method: 'POST', body: JSON.stringify({ client_ref: newRef('st'), ...body }) });
       setNote('');
       setReadings('');
       setDelta('');
       await load();
-      onDone(msg);
+      onDone(r?.status === 'pending_approval' ? r.message ?? 'Sent to the admin for approval.' : msg);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed');
     } finally {
@@ -594,7 +594,7 @@ function StockCount({ batches, onDone, onCancel }: { batches: Batch[]; onDone: (
     setBusy(true);
     setErr(null);
     try {
-      const r = await api<{ total_difference_kg: number; lines: unknown[] }>('/api/procurement/store/stock-count', {
+      const r = await api<{ total_difference_kg: number; lines: unknown[]; held_for_approval?: { batch_code: string }[] }>('/api/procurement/store/stock-count', {
         method: 'POST',
         body: JSON.stringify({
           client_ref: newRef('count'),
@@ -602,7 +602,11 @@ function StockCount({ batches, onDone, onCancel }: { batches: Batch[]; onDone: (
           lines: diffs.map((x) => ({ batch_code: x.b.code, counted_kg: Math.round(x.c * 1000) / 1000 })),
         }),
       });
-      onDone(`Stock count saved: ${r.lines.length} batches, difference ${kg(r.total_difference_kg, 3)}.`);
+      const held = r.held_for_approval ?? [];
+      onDone(
+        `Stock count saved: ${r.lines.length} batches, difference ${kg(r.total_difference_kg, 3)}.` +
+          (held.length ? ` ${held.length} with a big difference (${held.map((h) => h.batch_code).join(', ')}) wait for admin approval.` : ''),
+      );
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed');
     } finally {

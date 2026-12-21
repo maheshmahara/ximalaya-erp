@@ -27,6 +27,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.src.core.database import get_db_session
+from apps.api.src.modules.procurement.governance import setting, request_approval
 
 from apps.api.src.modules.procurement.store import BATCH_SQL, batch_json, default_store
 from apps.api.src.modules.procurement.transfers import next_code
@@ -108,9 +109,10 @@ async def overview(db: AsyncSession = Depends(get_db_session)):
     """))).mappings().all()
     done = [r for r in runs if r["status"] == "DONE" and r["kind"] == "DRY" and r["yield_pct"] is not None]
     month = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    lim = await setting(db, "limits")
     return {
         "store_id": str(store),
-        "rule": {"max_moisture": float(MILL_MAX_MOISTURE), "min_readings": MIN_READINGS},
+        "rule": {"max_moisture": float(lim["mill_max_moisture"]), "min_readings": int(lim["min_readings"])},
         "grades": GRADE_LABEL,
         "available": [batch_json(r) for r in rows],
         "runs": [run_json(r, {"inputs": r["inputs"], "trend": r["trend"] or []}) for r in runs],
@@ -147,13 +149,17 @@ async def start_run(body: RunStart, db: AsyncSession = Depends(get_db_session)):
         return {"code": seen, "duplicate": True}
     if body.kind == "WET" and not body.method:
         raise HTTPException(status_code=422, detail="Choose the processing method: washed, natural, honey or anaerobic.")
+    proc = await setting(db, "process")
+    lim = await setting(db, "limits")
+    if body.kind == "WET" and body.method not in proc["wet_methods"]:
+        raise HTTPException(status_code=422, detail=f"{body.method.title()} processing is switched off in the admin's process rules.")
     codes = [i.batch_code for i in body.inputs]
     if len(set(codes)) != len(codes):
         raise HTTPException(status_code=422, detail="The same batch is listed twice.")
     bs = {r["code"]: r for r in (await db.execute(text("""
         SELECT id, code, product, kg, status, location_id, position_id FROM stock_batches WHERE code = ANY(:c) FOR UPDATE
     """), {"c": codes})).mappings().all()}
-    allowed = DRY_INPUTS if body.kind == "DRY" else WET_INPUTS
+    allowed = tuple(p for p, k in proc["routing"].items() if k == body.kind)
     products = set()
     for i in body.inputs:
         b = bs.get(i.batch_code)
@@ -175,7 +181,7 @@ async def start_run(body: RunStart, db: AsyncSession = Depends(get_db_session)):
         INSERT INTO mill_runs (code, kind, method, product_in, status, store_id, input_kg, note, client_ref, target_moisture_pct)
         VALUES (:code, :k, :m, :p, :s, :store, :kg, :note, :ref, :t) RETURNING id
     """), {"code": code, "k": body.kind, "m": body.method, "p": products.pop(), "s": status, "store": store, "kg": total,
-           "note": body.note, "ref": body.client_ref, "t": MILL_MAX_MOISTURE})).scalar()
+           "note": body.note, "ref": body.client_ref, "t": Decimal(str(lim["mill_max_moisture"]))})).scalar()
     for i in body.inputs:
         b = bs[i.batch_code]
         kg = q(i.kg)
@@ -235,8 +241,9 @@ async def check(code: str, body: Check, db: AsyncSession = Depends(get_db_sessio
         return {"code": code, "status": r["status"], "moisture_pct": f(seen[1]), "duplicate": True}
     if r["status"] not in ("CHECK", "DRYING", "READY"):
         raise HTTPException(status_code=409, detail="Moisture checks are taken before milling and while drying.")
-    if len(body.readings) < MIN_READINGS:
-        raise HTTPException(status_code=422, detail=f"Take at least {MIN_READINGS} moisture readings from different bags.")
+    need = int((await setting(db, "limits"))["min_readings"])
+    if len(body.readings) < need:
+        raise HTTPException(status_code=422, detail=f"Take at least {need} moisture readings from different bags.")
     if any(x < 5 or x > 70 for x in body.readings):
         raise HTTPException(status_code=422, detail="A moisture reading is out of range (5–70 %).")
     first = r["status"] == "CHECK"
@@ -364,6 +371,23 @@ async def finish(code: str, body: Finish, db: AsyncSession = Depends(get_db_sess
     rejects = outs.get("REJECT", Decimal("0"))
     by = outs.get("HUSK", Decimal("0")) + outs.get("PULP", Decimal("0"))
     yield_pct = (saleable / r["input_kg"] * 100).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    # unusual yield -> flagged for the admin (the run is still finished)
+    usual = (await db.execute(text("""
+        SELECT AVG(yield_pct) FROM mill_runs WHERE status = 'DONE' AND kind = :k AND product_in = :p
+           AND COALESCE(method, '') = COALESCE(CAST(:m AS text), '') AND id <> :id
+    """), {"k": r["kind"], "p": r["product_in"], "m": r["method"], "id": r["id"]})).scalar()
+    if usual is None:
+        split = (await setting(db, "yields")).get(f"{r['kind']}:{r['product_in'] if r['kind'] == 'DRY' else (r['method'] or 'WASHED')}", {})
+        usual = Decimal(str(round(sum(v for g, v in split.items() if g in OUTPUT_PRODUCT and g != "REJECT") * 100, 1))) if split else None
+    tol = (await setting(db, "approvals"))["yield_tolerance_pts"]
+    if usual is not None and tol is not None and abs(yield_pct - Decimal(usual)) > Decimal(str(tol)):
+        await request_approval(
+            db, kind="MILL_YIELD", mode="REVIEW", ref_code=code,
+            title=f"Yield {float(yield_pct):g} % on {code} (usual {float(usual):.1f} %)",
+            detail=f"{float(r['input_kg']):g} kg {r['product_in'].replace('_', ' ').lower()} in, {float(saleable):g} kg out. "
+                   f"More than {float(tol):g} points from the usual: check the weights.",
+            payload={"yield": float(yield_pct), "usual": float(usual), "outputs": {g: float(k) for g, k in outs.items()}},
+            requested_by=body.recorded_by)
     await db.execute(text("""
         UPDATE mill_runs SET status = 'DONE', output_kg = :o, reject_kg = :rj, byproduct_kg = :by, yield_pct = :y,
                out_moisture_pct = :m, finished_at = :at, note = COALESCE(:n, note)

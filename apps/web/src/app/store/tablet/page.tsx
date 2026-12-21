@@ -298,9 +298,9 @@ export default function StoreTabletPage() {
       try {
         localStorage.setItem('xcc_store_user', by);
       } catch {}
-      await api(url, { method: 'POST', body: JSON.stringify({ client_ref: newRef('tab'), recorded_by: by.trim() || null, ...body }) });
+      const r = await api<{ status?: string; message?: string }>(url, { method: 'POST', body: JSON.stringify({ client_ref: newRef('tab'), recorded_by: by.trim() || null, ...body }) });
       await load();
-      setFlash(msg);
+      setFlash(r?.status === 'pending_approval' ? r.message ?? 'Sent to the admin for approval.' : msg);
       setScreen('batch');
       setTimeout(() => setFlash(null), 4000);
     } catch (e) {

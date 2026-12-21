@@ -47,7 +47,8 @@ def f(x):
 
 def batch_state(b, now):
     if b["cup_approved"] is None:
-        why = "waiting for the cupping result" if b["sample_status"] else "no cupping sample sent yet"
+        why = ("the cupping result waits for admin approval" if b["sample_status"] == "FINAL"
+               else "waiting for the cupping result" if b["sample_status"] else "no cupping sample sent yet")
         return "NOT_CUPPED", why
     if not b["cup_approved"]:
         return "REJECTED", "the QC grader did not approve it for packing"
@@ -163,10 +164,12 @@ async def pack(body: RunIn, db: AsyncSession = Depends(get_db_session)):
     """), {"c": code, "b": b["id"], "kg": need, "loss": loss, "early": st == "RESTING", "op": body.operator, "n": body.note,
            "r": body.client_ref})).scalar()
     roasted_on = (b["roasted_at"] + timedelta(hours=5, minutes=45)).date()
+    from apps.api.src.modules.procurement.governance import setting
+    shelf = await setting(db, "limits")
     made = []
     for (s, grind), u in lines.items():
         pcode = await next_code(db, "packs", "PKG")
-        bb = roasted_on + timedelta(days=SHELF_DAYS["WHOLE" if grind == "WHOLE" else "GROUND"])
+        bb = roasted_on + timedelta(days=int(shelf["shelf_days_whole"] if grind == "WHOLE" else shelf["shelf_days_ground"]))
         await db.execute(text("""
             INSERT INTO packs (code, run_id, batch_id, sku, grind, units, units_left, roasted_on, best_before)
             VALUES (:c, :r, :b, :s, :g, :u, :u, :ro, :bb)

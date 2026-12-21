@@ -18,6 +18,7 @@ export const NAV: NavGroup[] = [
       { label: "Workspace", href: "/workspace" },
       { label: "Process roadmap", href: "/tracking" },
       { label: "Analytics", href: "/analytics/overview" },
+      { label: "Admin panel", href: "/admin" },
     ],
   },
   {

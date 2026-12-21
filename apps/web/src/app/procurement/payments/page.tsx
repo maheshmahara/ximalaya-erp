@@ -17,6 +17,7 @@ interface UnpaidLot {
   payout: number;
   paid: number;
   due: number;
+  held_for_approval?: string | null;
 }
 interface UnpaidSupplier {
   supplier_id: string;
@@ -158,7 +159,7 @@ function PayPanel({ s, onDone }: { s: UnpaidSupplier; onDone: (msg: string) => v
     setBusy(true);
     setErr(null);
     try {
-      await api('/api/procurement/payments', {
+      const r = await api<{ status: string; message?: string }>('/api/procurement/payments', {
         method: 'POST',
         body: JSON.stringify({
           client_ref: newRef('pay'),
@@ -170,6 +171,10 @@ function PayPanel({ s, onDone }: { s: UnpaidSupplier; onDone: (msg: string) => v
           note: note.trim() || null,
         }),
       });
+      if (r.status === 'pending_approval') {
+        onDone(r.message ?? 'Sent to the admin for approval.');
+        return;
+      }
       onDone(
         mode === 'ADVANCE'
           ? `${rs(amt)} of ${s.full_name}'s advance set against deliveries.`
@@ -258,7 +263,7 @@ function GiveAdvance({ onDone }: { onDone: (msg: string) => void }) {
     setBusy(true);
     setErr(null);
     try {
-      await api('/api/procurement/payments', {
+      const r = await api<{ status: string; message?: string }>('/api/procurement/payments', {
         method: 'POST',
         body: JSON.stringify({
           client_ref: newRef('adv'),
@@ -270,7 +275,7 @@ function GiveAdvance({ onDone }: { onDone: (msg: string) => void }) {
           note: note.trim() || null,
         }),
       });
-      onDone(`Advance of ${rs(amt)} given to ${who.full_name}.`);
+      onDone(r.status === 'pending_approval' ? r.message ?? 'Sent to the admin for approval.' : `Advance of ${rs(amt)} given to ${who.full_name}.`);
       setWho(null);
       setQ('');
       setAmount('');
@@ -576,6 +581,7 @@ export default function FarmerPaymentsPage() {
                                 {l.lot_code}
                               </Link>
                               <div className="text-xs text-muted">{when(l.intake_timestamp)}</div>
+                              {l.held_for_approval && <div className="text-xs font-semibold text-honey">rate waits for admin approval</div>}
                             </td>
                             <td className="py-1.5 pr-3">{PRODUCT_LABEL[l.product] ?? l.product}</td>
                             <td className="py-1.5 pr-3 text-right">{l.net_kg} kg</td>

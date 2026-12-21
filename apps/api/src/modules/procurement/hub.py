@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.api.src.core.database import get_db_session
 from apps.api.src.modules.procurement.payments import ADVANCE_SQL, LOT_PAID_SQL
 from apps.api.src.modules.procurement.transfers import next_code
+from apps.api.src.modules.procurement.governance import check_rate
 
 router = APIRouter(prefix="/hub", tags=["Procurement hub"])
 
@@ -490,6 +491,8 @@ async def receive(code: str, body: ReceiveIn, db: AsyncSession = Depends(get_db_
     """), {"c": rcode, "po": po["id"], "at": now, "g": body.gross_kg, "t": body.tare_kg, "n": net, "bags": body.bags, "m": moist,
            "mr": json.dumps(body.moisture_readings) if body.moisture_readings else None, "d": body.defect_pct, "r": rate,
            "inv": body.invoice_no, "l": lot, "b": batch, "by": body.received_by, "note": body.note, "ref": body.client_ref})
+    sname = (await db.execute(text("SELECT full_name FROM suppliers WHERE id = :s"), {"s": po["supplier_id"]})).scalar()
+    await check_rate(db, lot_code=rcode, product=po["product"], rate=float(rate), kg=float(net), farmer=sname, by=body.received_by)
     total = got + net
     status = "RECEIVED" if total >= po["kg_ordered"] * Decimal("0.98") else "PARTIAL"
     await db.execute(text("UPDATE purchase_orders SET status = :s WHERE id = :id"), {"s": status, "id": po["id"]})

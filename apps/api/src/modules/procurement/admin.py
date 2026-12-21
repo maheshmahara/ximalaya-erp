@@ -716,6 +716,35 @@ async def _backup(db, label: str, by: str) -> dict:
     return {"id": str(bid), "rows": sum(counts.values()), "tables": counts}
 
 
+async def _wipe(db) -> None:
+    """Empties the cleared tables with DELETE (works with plain row rights; TRUNCATE needs the table owner).
+    Children first: tables from older modules that point at ours, then ours in reverse order."""
+    tables = await _existing(db, CLEAR_TABLES)
+    extra = await _cascade_extra(db, tables)
+    todo = list(extra)
+    for _ in range(len(todo) + 1):          # extra tables may point at each other: retry until all are empty
+        left = []
+        for t in todo:
+            try:
+                async with db.begin_nested():
+                    await db.execute(text(f"DELETE FROM {t}"))
+            except Exception:
+                left.append(t)
+        if not left:
+            break
+        todo = left
+    else:
+        raise HTTPException(status_code=500, detail=f"Could not empty: {', '.join(todo)}")
+    if "suppliers" in tables:
+        await db.execute(text("UPDATE suppliers SET member_of = NULL WHERE member_of IS NOT NULL"))
+    for t in reversed(tables):
+        try:
+            async with db.begin_nested():
+                await db.execute(text(f"DELETE FROM {t}"))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Could not empty {t}: {str(getattr(e, 'orig', e))[:200]}")
+
+
 @router.get("/data")
 async def data_overview(u: dict = Depends(admin), db: AsyncSession = Depends(get_db_session)):
     tables = await _existing(db, CLEAR_TABLES)
@@ -760,8 +789,7 @@ async def clear(body: DangerIn, u: dict = Depends(admin), db: AsyncSession = Dep
     """Everything except settings: a backup is taken first, in the same transaction."""
     _danger(body, u, "CLEAR ALL DATA")
     bk = await _backup(db, f"Before clearing all data ({datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC)", u["email"])
-    tables = await _existing(db, CLEAR_TABLES)
-    await db.execute(text(f"TRUNCATE {', '.join(tables)} CASCADE"))
+    await _wipe(db)
     await db.execute(text("UPDATE packing_materials SET on_hand = NULL"))
     await audit(db, u, "CLEAR_ALL_DATA", "DATA", bk["id"], {"backup": bk["id"], "rows": bk["rows"]})
     await db.commit()
@@ -777,8 +805,7 @@ async def restore(bid: UUID, body: DangerIn, u: dict = Depends(admin), db: Async
         raise HTTPException(status_code=404, detail="Backup not found.")
     data = row[1] if isinstance(row[1], dict) else json.loads(row[1])
     before = await _backup(db, f"Before restoring '{row[0]}'", u["email"])
-    tables = await _existing(db, CLEAR_TABLES)
-    await db.execute(text(f"TRUNCATE {', '.join(tables)} CASCADE"))
+    await _wipe(db)
     order = [t for t in CLEAR_TABLES if t in data] + [t for t in data if t not in CLEAR_TABLES and t != "packing_materials"]
     restored = {}
     for t in order:

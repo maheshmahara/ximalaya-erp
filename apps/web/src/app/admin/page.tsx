@@ -94,11 +94,19 @@ function Btn({ children, onClick, kind = 'plain', disabled, small }: { children:
     </button>
   );
 }
-function Inp({ label, value, onChange, type = 'text', placeholder, wide, hint }: { label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; wide?: boolean; hint?: ReactNode }) {
+function Inp({ label, value, onChange, type = 'text', placeholder, wide, hint, autoComplete }: { label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; wide?: boolean; hint?: ReactNode; autoComplete?: string }) {
   return (
     <label className={`block text-xs text-white/60 ${wide ? 'sm:col-span-2' : ''}`}>
       {label}
-      <input type={type} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className="ainput mt-1 h-11 w-full rounded-xl px-3 text-sm" />
+      <input
+        type={type}
+        value={value}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={(e) => e.target.value !== value && onChange(e.target.value)}
+        className="ainput mt-1 h-11 w-full rounded-xl px-3 text-sm"
+      />
       {hint && <span className="mt-0.5 block text-[11px] text-white/45">{hint}</span>}
     </label>
   );
@@ -1299,6 +1307,11 @@ function DataTab() {
   const [d, setD] = useState<{ clear: Record<string, number>; extra: string[]; kept: string[]; backups: { id: string; label: string; rows: number; by: string; at: string; bytes: number }[] } | null>(null);
   const [phrase, setPhrase] = useState('');
   const [pw, setPw] = useState('');
+  const [cPhrase, setCPhrase] = useState('');
+  const [cPw, setCPw] = useState('');
+  const norm = (x: string) => x.trim().replace(/\s+/g, ' ').toUpperCase();
+  const clearOk = norm(cPhrase) === 'CLEAR ALL DATA';
+  const restoreOk = norm(phrase) === 'RESTORE';
   const [restoreId, setRestoreId] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok?: string; err?: string }>({});
   const [busy, setBusy] = useState(false);
@@ -1314,6 +1327,8 @@ function DataTab() {
       setMsg({ ok: await fn() });
       setPhrase('');
       setPw('');
+      setCPhrase('');
+      setCPw('');
       setRestoreId(null);
       load();
     } catch (e) {
@@ -1357,12 +1372,12 @@ function DataTab() {
           <div className="mt-3 rounded-2xl border border-[#efc45f]/40 bg-[#efc45f]/10 p-3">
             <p className="text-sm text-white">Restoring replaces today&apos;s records with the backup. Today&apos;s records are backed up first, so this can be undone.</p>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
-              <Inp label='Type "RESTORE"' value={phrase} onChange={setPhrase} />
-              <Inp label="Your password" value={pw} onChange={setPw} type="password" />
+              <Inp label='Type "RESTORE"' value={phrase} onChange={setPhrase} autoComplete="off" />
+              <Inp label="Your password" value={pw} onChange={setPw} type="password" autoComplete="new-password" />
             </div>
             <div className="mt-2 flex gap-2">
-              <Btn kind="gold" disabled={busy || phrase !== 'RESTORE' || !pw} onClick={() => act(async () => {
-                const r = await call(`/api/admin/backups/${restoreId}/restore`, 'POST', { confirm: phrase, password: pw });
+              <Btn kind="gold" disabled={busy || !restoreOk || !pw} onClick={() => act(async () => {
+                const r = await call(`/api/admin/backups/${restoreId}/restore`, 'POST', { confirm: 'RESTORE', password: pw });
                 return `Restored ${r.rows} rows. Today's records were saved as a backup first.`;
               })}>
                 Restore this backup
@@ -1401,16 +1416,21 @@ function DataTab() {
         </div>
         <div className="mt-4 rounded-2xl border border-[#c8453b]/50 bg-[#c8453b]/10 p-3">
           <div className="grid gap-2 sm:grid-cols-2">
-            <Inp label='Type "CLEAR ALL DATA"' value={phrase} onChange={setPhrase} />
-            <Inp label="Your password" value={pw} onChange={setPw} type="password" />
+            <Inp label='Type "CLEAR ALL DATA"' value={cPhrase} onChange={setCPhrase} autoComplete="off" />
+            <Inp label="Your password" value={cPw} onChange={setCPw} type="password" autoComplete="new-password" />
           </div>
           <div className="mt-2">
-            <Btn kind="danger" disabled={busy || phrase !== 'CLEAR ALL DATA' || !pw || !!restoreId} onClick={() => act(async () => {
-              const r = await call('/api/admin/clear', 'POST', { confirm: phrase, password: pw });
+            <Btn kind="danger" disabled={busy || !clearOk || !cPw} onClick={() => act(async () => {
+              const r = await call('/api/admin/clear', 'POST', { confirm: 'CLEAR ALL DATA', password: cPw });
               return `All data cleared. Backup "${r.backup.id.slice(0, 8)}" holds ${r.backup.rows} rows if you need it back.`;
             })}>
               Back up, then clear all data
             </Btn>
+            {!busy && (!clearOk || !cPw) && (
+              <span className="ml-3 text-xs text-white/55">
+                {!clearOk ? 'Type CLEAR ALL DATA in the first box.' : 'Type your sign-in password in the second box (not the browser’s saved one).'}
+              </span>
+            )}
           </div>
         </div>
         <Msg ok={msg.ok} err={msg.err} />

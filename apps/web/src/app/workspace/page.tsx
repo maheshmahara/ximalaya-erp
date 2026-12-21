@@ -806,6 +806,54 @@ function Card({ t, w, open, onToggle, done, highlight }: { t: Task; w: Work; ope
   );
 }
 
+/* ------------------------------------------------------------------ focus: one job, with where it sits on the road */
+
+const ORDER: Stage[] = ['intake', 'transit', 'raw', 'wet', 'dry', 'green', 'rest', 'cupping', 'ready', 'packed'];
+
+function FocusBar({ t, w, onBack, onNext, nextTitle }: { t: Task; w: Work; onBack: () => void; onNext: (() => void) | null; nextTitle?: string }) {
+  const at = ORDER.indexOf(t.stage);
+  // red cherry goes through wet processing; parchment and dry cherry skip it
+  const skip = (k: Stage) => k === 'wet' && t.product !== 'RED_CHERRY' && t.stage !== 'wet' && at < ORDER.indexOf('wet');
+  return (
+    <div className="mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button type="button" onClick={onBack} className="inline-flex min-h-11 items-center gap-1 rounded-xl border border-line bg-white px-4 text-sm text-ink">
+          ‹ All jobs
+        </button>
+        {onNext && (
+          <button type="button" onClick={onNext} className="inline-flex min-h-11 max-w-[60%] items-center gap-1 truncate rounded-xl border border-line bg-white px-4 text-sm text-muted">
+            Skip to next job: <span className="truncate text-ink">{nextTitle}</span> ›
+          </button>
+        )}
+      </div>
+      <ol className="mt-3 flex items-center overflow-x-auto rounded-2xl bg-white/70 px-3 py-3" aria-label="Where this job is on the road">
+        {ORDER.map((k, i) => {
+          const s = w.stages.find((x) => x.key === k);
+          const state = i < at ? 'done' : i === at ? 'now' : 'next';
+          if (skip(k)) return null;
+          return (
+            <li key={k} className="flex shrink-0 items-center">
+              {i > 0 && <span className={`mx-1 h-0.5 w-4 sm:w-8 ${i <= at ? 'bg-gold' : 'bg-line'}`} />}
+              <span
+                title={s?.title}
+                className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
+                  state === 'now' ? 'bg-[#1e1d21] font-semibold text-gold-bright' : state === 'done' ? 'text-gold-deep' : 'text-muted'
+                }`}
+                aria-current={state === 'now' ? 'step' : undefined}
+              >
+                <span className={`grid h-5 w-5 place-items-center rounded-full text-[10px] ${state === 'now' ? 'bg-gold text-[#1e1d21]' : state === 'done' ? 'bg-gold-soft' : 'bg-line'}`}>
+                  {state === 'done' ? '✓' : STEP_NO[k].replace(/^0/, '')}
+                </span>
+                {state === 'now' ? <span>{s?.title}</span> : <span className="sr-only">{s?.title}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ page */
 
 export default function WorkspacePage() {
@@ -832,14 +880,15 @@ export default function WorkspacePage() {
         const next = (d.tasks as Task[]).find((t) => t.codes.some((c) => codes.includes(c)));
         if (next) {
           setStage('all');
-          setHl(next.id);
-          if (next.action) setOpen(next.id);
+          setOpen(next.id);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
           setFlash((f) => (f ? { ...f, next: `${(d as Work).stages.find((s) => s.key === next.stage)?.title ?? next.stage}: ${next.title}` } : f));
         } else {
           setFlash((f) => (f ? { ...f, next: null } : f));
         }
       } else {
-        setOpen((cur) => cur ?? (d.tasks as Task[]).find((t) => t.action)?.id ?? null);
+        // stay on the list; an opened job stays open only if it still exists
+        setOpen((cur) => (cur && (d.tasks as Task[]).some((t) => t.id === cur) ? cur : null));
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'failed');
@@ -859,6 +908,16 @@ export default function WorkspacePage() {
   };
 
   const tasks = useMemo(() => (w ? w.tasks.filter((t) => stage === 'all' || t.stage === stage) : []), [w, stage]);
+  const focused = w && open ? w.tasks.find((t) => t.id === open) ?? null : null;
+  const openJob = (id: string | null) => {
+    setOpen(id);
+    setHl(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  // the next job in the list after this one, to move on without going back
+  const jobs = tasks.filter((t) => t.action);
+  const idx = focused ? jobs.findIndex((t) => t.id === focused.id) : -1;
+  const after = focused ? jobs.filter((t) => t.id !== focused.id)[idx < 0 ? 0 : idx] ?? null : null;
   const total = w ? w.tasks.filter((t) => t.action).length : 0;
   const urgent = w ? w.tasks.filter((t) => t.action && t.urgent).length : 0;
 
@@ -892,7 +951,7 @@ export default function WorkspacePage() {
           <nav aria-label="Steps" className="min-w-0 lg:sticky lg:top-4 lg:self-start">
             <ol className="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
               <li>
-                <button type="button" onClick={() => setStage('all')} className={`flex w-full items-center justify-between gap-3 whitespace-nowrap rounded-xl px-3 py-2 text-sm ${stage === 'all' ? 'bg-[#1e1d21] text-gold-bright' : 'bg-white/70 text-ink'}`}>
+                <button type="button" onClick={() => { setStage('all'); setOpen(null); }} className={`flex w-full items-center justify-between gap-3 whitespace-nowrap rounded-xl px-3 py-2 text-sm ${stage === 'all' ? 'bg-[#1e1d21] text-gold-bright' : 'bg-white/70 text-ink'}`}>
                   All jobs <span className="tabular">{total}</span>
                 </button>
               </li>
@@ -903,7 +962,10 @@ export default function WorkspacePage() {
                   <li key={s.key}>
                     <button
                       type="button"
-                      onClick={() => setStage(s.key)}
+                      onClick={() => {
+                        setStage(s.key);
+                        setOpen(null);
+                      }}
                       className={`flex w-full items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-left text-sm ${stage === s.key ? 'bg-[#1e1d21] text-gold-bright' : n ? 'bg-white/70 text-ink' : 'bg-white/30 text-muted'}`}
                     >
                       <span className="tabular w-5 text-[11px] opacity-70">{STEP_NO[s.key]}</span>
@@ -935,7 +997,19 @@ export default function WorkspacePage() {
               </div>
             )}
             {err && <div className="mb-3 rounded-2xl border border-cherry/30 bg-cherry-soft px-4 py-3 text-sm text-cherry">{err}</div>}
-            <div className="space-y-2.5">
+            {w && focused && (
+              <FocusBar
+                t={focused}
+                w={w}
+                onBack={() => openJob(null)}
+                onNext={after ? () => openJob(after.id) : null}
+                nextTitle={after?.title}
+              />
+            )}
+            {w && focused && (
+              <Card key={focused.id} t={focused} w={w} open highlight={false} onToggle={() => openJob(null)} done={done} />
+            )}
+            <div className={`space-y-2.5 ${focused ? 'hidden' : ''}`}>
               {w &&
                 tasks.map((t) => (
                   <Card
@@ -944,14 +1018,11 @@ export default function WorkspacePage() {
                     w={w}
                     open={open === t.id}
                     highlight={hl === t.id}
-                    onToggle={() => {
-                      setOpen(open === t.id ? null : t.id);
-                      setHl(null);
-                    }}
+                    onToggle={() => openJob(t.action || t.type === 'wait' || t.type === 'rejected' ? t.id : null)}
                     done={done}
                   />
                 ))}
-              {w && tasks.length === 0 && <div className="glass rounded-2xl px-5 py-10 text-center text-sm text-muted">Nothing to do in this step right now.</div>}
+              {w && !focused && tasks.length === 0 && <div className="glass rounded-2xl px-5 py-10 text-center text-sm text-muted">Nothing to do in this step right now.</div>}
             </div>
             {w && (
               <p className="mt-4 text-xs text-muted">

@@ -540,3 +540,272 @@ async def journey(code: str, db: AsyncSession = Depends(get_db_session)):
         "now": now_list,
         "stages": [{"key": k, "title": t} for k, t, *_ in STAGES] + [{"key": "roast", "title": "Roasting"}],
     }
+
+
+# ------------------------------------------------------------------ workspace: the next job for everything, ready filled
+
+LEVEL_LOSS = {"LIGHT": 13.0, "MEDIUM_LIGHT": 14.5, "MEDIUM": 15.5, "MEDIUM_DARK": 16.5, "DARK": 18.0}
+LEVEL_USE = {"LIGHT": "FILTER", "MEDIUM_LIGHT": "FILTER", "MEDIUM": "OMNI", "MEDIUM_DARK": "ESPRESSO", "DARK": "ESPRESSO"}
+# typical share of the input that comes out as each grade, used until there is history to learn from
+DEFAULT_SPLIT = {
+    ("DRY", "PARCHMENT"): {"SCREEN_18": 0.24, "SCREEN_16": 0.27, "SCREEN_14": 0.15, "SCREEN_LOW": 0.06, "REJECT": 0.04, "HUSK": 0.20},
+    ("DRY", "DRY_CHERRY"): {"SCREEN_18": 0.13, "SCREEN_16": 0.16, "SCREEN_14": 0.10, "SCREEN_LOW": 0.04, "REJECT": 0.03, "HUSK": 0.50},
+    ("WET", "WASHED"): {"PARCHMENT": 0.20, "PULP": 0.42},
+    ("WET", "HONEY"): {"PARCHMENT": 0.22, "PULP": 0.40},
+    ("WET", "ANAEROBIC"): {"PARCHMENT": 0.20, "PULP": 0.42},
+    ("WET", "NATURAL"): {"DRY_CHERRY": 0.42},
+}
+
+
+def _task(id_, type_, stage, codes, title, sub, kg=None, since=None, product=None, urgent=None, action=None, prefill=None, data=None):
+    return {"id": id_, "type": type_, "stage": stage, "codes": [c for c in codes if c], "title": title, "sub": sub, "kg": f(kg),
+            "since": iso(since), "age_days": age_days(since), "product": product, "urgent": urgent, "action": action,
+            "prefill": prefill or {}, "data": data or {}}
+
+
+@router.get("/work")
+async def work(db: AsyncSession = Depends(get_db_session)):
+    """Every open job along the chain, with the form already filled from the record and from what was done last time."""
+    q = lambda sql, p=None: db.execute(text(sql), p or {})
+    now = now_utc()
+    tasks: List[dict] = []
+
+    locations = [dict(r) | {"id": str(r["id"])} for r in (await q(
+        "SELECT id, name, kind FROM stock_locations WHERE active ORDER BY array_position(ARRAY['COLLECTION_POINT','WET_MILL','STORE','DRY_MILL'], kind::text), name"
+    )).mappings()]
+
+    # --- 1. send deliveries from the collection point
+    lots = (await q("""
+        SELECT l.id, l.master_lot_code AS code, l.raw_variety AS product, l.net_weight_kg AS kg, l.intake_timestamp AS t,
+               l.assigned_grade AS grade, s.full_name
+        FROM intake_lots l JOIN suppliers s ON s.id = l.supplier_id
+        WHERE l.lot_state = 'AT_COLLECTION' ORDER BY l.intake_timestamp DESC LIMIT 400
+    """)).mappings().all()
+    if lots:
+        last = (await q("""
+            SELECT from_location_id, to_location_id, vehicle_no, driver_name, driver_phone FROM consignments
+            WHERE status <> 'CANCELLED' ORDER BY dispatched_at DESC LIMIT 1
+        """)).mappings().first()
+        cps = [l for l in locations if l["kind"] == "COLLECTION_POINT"]
+        dests = [l for l in locations if l["kind"] != "COLLECTION_POINT"]
+        store = next((l for l in dests if l["kind"] == "STORE"), dests[0] if dests else None)
+        oldest = min(l["t"] for l in lots)
+        red_old = any(l["product"] == "RED_CHERRY" and (age_days(l["t"]) or 0) > 1 for l in lots)
+        total = len((await q("SELECT 1 FROM intake_lots WHERE lot_state = 'AT_COLLECTION'")).all())
+        tasks.append(_task(
+            "dispatch", "dispatch", "intake", [l["code"] for l in lots[:50]], "Send deliveries to the store",
+            f"{total} deliveries waiting at the collection point", sum(f(l["kg"]) or 0 for l in lots), oldest, "RED_CHERRY",
+            "Red cherry is waiting over a day" if red_old else None, "Load the truck",
+            {"from_location_id": str(last["from_location_id"]) if last else (cps[0]["id"] if cps else None),
+             "to_location_id": str(last["to_location_id"]) if last else (store["id"] if store else None),
+             "vehicle_no": last["vehicle_no"] if last else "", "driver_name": last["driver_name"] if last else "",
+             "driver_phone": last["driver_phone"] if last else "",
+             # pre-select what came in during the last 3 days
+             "lot_ids": [str(l["id"]) for l in lots if (age_days(l["t"]) or 0) <= 3]},
+            {"lots": [{"id": str(l["id"]), "code": l["code"], "farmer": l["full_name"], "product": l["product"], "kg": f(l["kg"]),
+                       "grade": l["grade"], "age_days": age_days(l["t"])} for l in lots],
+             "total": total},
+        ))
+
+    # --- 2. receive what is on the road
+    cons = (await q("""
+        SELECT c.id, c.code, c.dispatched_at, c.vehicle_no, c.driver_name, a.name AS frm, b.name AS dest
+        FROM consignments c JOIN stock_locations a ON a.id = c.from_location_id JOIN stock_locations b ON b.id = c.to_location_id
+        WHERE c.status = 'DISPATCHED' ORDER BY c.dispatched_at
+    """)).mappings().all()
+    for c in cons:
+        items = (await q("""
+            SELECT i.intake_lot_id, i.sent_kg, l.master_lot_code, l.raw_variety, s.full_name
+            FROM consignment_items i JOIN intake_lots l ON l.id = i.intake_lot_id JOIN suppliers s ON s.id = l.supplier_id
+            WHERE i.consignment_id = :c ORDER BY l.raw_variety, s.full_name
+        """, {"c": c["id"]})).mappings().all()
+        a = age_days(c["dispatched_at"]) or 0
+        tasks.append(_task(
+            f"receive:{c['code']}", "receive", "transit", [c["code"]], f"Receive {c['code']}", f"{c['frm']} → {c['dest']}"
+            + (f" · {c['vehicle_no']}" if c["vehicle_no"] else ""), sum(f(i["sent_kg"]) for i in items), c["dispatched_at"],
+            items[0]["raw_variety"] if items else None, f"On the road {a:.0f} days" if a > 2 else None, "Weigh it in",
+            {"weights": {str(i["intake_lot_id"]): f(i["sent_kg"]) for i in items}},
+            {"id": str(c["id"]), "items": [{"lot_id": str(i["intake_lot_id"]), "code": i["master_lot_code"], "product": i["raw_variety"],
+                                            "farmer": i["full_name"], "sent_kg": f(i["sent_kg"])} for i in items]},
+        ))
+
+    # --- 3. start milling raw coffee in the store
+    last_method = (await q("SELECT method FROM mill_runs WHERE kind = 'WET' AND method IS NOT NULL ORDER BY started_at DESC LIMIT 1")).scalar()
+    raw = (await q("""
+        SELECT b.code, b.product, b.kg, b.kind, b.created_at AS t, COALESCE(b.last_moisture_pct, b.moisture_pct) AS m,
+               loc.name AS loc, p.label AS pos
+        FROM stock_batches b LEFT JOIN stock_locations loc ON loc.id = b.location_id LEFT JOIN store_positions p ON p.id = b.position_id
+        WHERE b.status = 'IN_STOCK' AND b.kg > 0.0005 AND b.product IN ('RED_CHERRY', 'DRY_CHERRY', 'PARCHMENT')
+        ORDER BY (b.product = 'RED_CHERRY') DESC, b.created_at
+    """)).mappings().all()
+    for b in raw:
+        red = b["product"] == "RED_CHERRY"
+        a = age_days(b["t"]) or 0
+        tasks.append(_task(
+            f"mill:{b['code']}", "mill_start", "raw", [b["code"]],
+            ("Process red cherry" if red else f"Mill {PNAME[b['product']]}") + (" (micro-lot)" if b["kind"] == "MICRO" else ""),
+            " · ".join(x for x in (b["code"], b["loc"], b["pos"], b["m"] is not None and f"{f(b['m'])} % moisture") if x),
+            b["kg"], b["t"], b["product"], "Red cherry over a day old" if red and a > 1 else None,
+            "Start processing" if red else "Start milling",
+            {"kind": "WET" if red else "DRY", "method": (last_method or "WASHED") if red else None, "kg": f(b["kg"])},
+            {"max_kg": f(b["kg"])},
+        ))
+
+    # --- 4/5. mill runs under way
+    runs = (await q("""
+        SELECT r.code, r.kind, r.method, r.product_in, r.status, r.input_kg, r.checked_kg, r.moisture_pct, r.start_moisture_pct,
+               r.target_moisture_pct, r.fermentation_hours, r.started_at, r.ready_at,
+               (SELECT AVG(COALESCE(b.last_moisture_pct, b.moisture_pct)) FROM mill_run_inputs i JOIN stock_batches b ON b.id = i.batch_id
+                 WHERE i.run_id = r.id) AS in_m
+        FROM mill_runs r WHERE r.status IN ('CHECK', 'PROCESSING', 'DRYING', 'READY') ORDER BY r.started_at
+    """)).mappings().all()
+    last_ferm = (await q("SELECT fermentation_hours FROM mill_runs WHERE fermentation_hours IS NOT NULL ORDER BY started_at DESC LIMIT 1")).scalar()
+    for r in runs:
+        stage = "wet" if r["kind"] == "WET" else "dry"
+        name = f"{nice(r['method'])} process" if r["kind"] == "WET" else f"Hulling {PNAME.get(r['product_in'], '')}"
+        base = {"run": r["code"], "kind": r["kind"], "method": r["method"], "product_in": r["product_in"],
+                "input_kg": f(r["input_kg"]), "target": f(r["target_moisture_pct"])}
+        if r["status"] == "PROCESSING":
+            tasks.append(_task(f"run:{r['code']}", "process", stage, [r["code"]], name, f"{r['code']} · pulping and fermentation",
+                               r["input_kg"], r["started_at"], r["product_in"], None, "Fermentation done, start drying",
+                               {"fermentation_hours": f(last_ferm) or 36}, base))
+        elif r["status"] in ("CHECK", "DRYING"):
+            guess = f(r["moisture_pct"]) or f(r["in_m"]) or 12.0
+            late = r["status"] == "CHECK" and (age_days(r["started_at"]) or 0) > 1
+            tasks.append(_task(
+                f"run:{r['code']}", "check", stage, [r["code"]], name,
+                f"{r['code']} · " + ("weigh and take moisture before milling" if r["status"] == "CHECK" else f"drying, last {f(r['moisture_pct'])} %"),
+                r["input_kg"], r["started_at"], r["product_in"], "Not checked for over a day" if late else None,
+                "Record moisture", {"readings": [guess, guess, guess], "kg": f(r["checked_kg"]) or f(r["input_kg"]) if r["status"] == "CHECK" else None},
+                base | {"first": r["status"] == "CHECK"},
+            ))
+        else:  # READY: weigh the outputs, split filled from this mill's own history
+            key = (r["kind"], r["product_in"]) if r["kind"] == "DRY" else ("WET", r["method"] or "WASHED")
+            hist = (await q("""
+                SELECT o.grade, SUM(o.kg) / NULLIF(SUM(SUM(o.kg)) OVER (), 0) AS share_out, SUM(o.kg) AS kg
+                FROM mill_outputs o JOIN mill_runs x ON x.id = o.run_id
+                WHERE x.status = 'DONE' AND x.kind = :k AND x.product_in = :p AND COALESCE(x.method, '') = COALESCE(CAST(:m AS text), '')
+                GROUP BY o.grade
+            """, {"k": r["kind"], "p": r["product_in"], "m": r["method"]})).mappings().all()
+            ins = (await q("""
+                SELECT COALESCE(SUM(x.input_kg), 0) FROM mill_runs x
+                WHERE x.status = 'DONE' AND x.kind = :k AND x.product_in = :p AND COALESCE(x.method, '') = COALESCE(CAST(:m AS text), '')
+            """, {"k": r["kind"], "p": r["product_in"], "m": r["method"]})).scalar()
+            if hist and ins:
+                split = {h["grade"]: float(h["kg"]) / float(ins) for h in hist}
+                learned = True
+            else:
+                split = DEFAULT_SPLIT.get(key, {})
+                learned = False
+            base_kg = f(r["checked_kg"]) or f(r["input_kg"])
+            tasks.append(_task(
+                f"run:{r['code']}", "finish", stage, [r["code"]], name,
+                f"{r['code']} · ready at {f(r['moisture_pct'])} % — weigh what came out", r["input_kg"], r["ready_at"] or r["started_at"],
+                r["product_in"], "Ready: weigh the output and finish", "Weigh out",
+                {"outputs": {g: round(base_kg * s, 1) for g, s in split.items()}},
+                base | {"base_kg": base_kg, "learned": learned},
+            ))
+
+    # --- 6. roast green coffee
+    lastr = (await q("SELECT level, operator FROM roasts ORDER BY roasted_at DESC LIMIT 1")).mappings().first()
+    loss_by = {r[0]: f(r[1]) for r in (await q("SELECT level, AVG(loss_pct) FROM roasts GROUP BY level")).all()}
+    green = (await q("""
+        SELECT b.code, b.kg, b.grade, b.process_method, b.created_at AS t, loc.name AS loc, p.label AS pos
+        FROM stock_batches b LEFT JOIN stock_locations loc ON loc.id = b.location_id LEFT JOIN store_positions p ON p.id = b.position_id
+        WHERE b.status = 'IN_STOCK' AND b.product = 'GREEN_BEANS' AND b.kg >= 0.1 AND COALESCE(b.grade, '') <> 'REJECT'
+        ORDER BY array_position(ARRAY['SCREEN_18','SCREEN_16','SCREEN_14','SCREEN_LOW','REJECT'], b.grade::text), b.created_at
+    """)).mappings().all()
+    level = (lastr or {}).get("level") or "MEDIUM"
+    for b in green:
+        charge = round(min(2.0, f(b["kg"])), 2)
+        tasks.append(_task(
+            f"roast:{b['code']}", "roast", "green", [b["code"]], f"Roast {nice(b['grade']) or 'green beans'}",
+            " · ".join(x for x in (b["code"], b["process_method"] and nice(b["process_method"]), b["loc"], b["pos"]) if x),
+            b["kg"], b["t"], "GREEN_BEANS", None, "Record a roast",
+            {"kg": charge, "level": level, "loss_pct": loss_by.get(level) or LEVEL_LOSS[level], "operator": (lastr or {}).get("operator") or ""},
+            {"max_kg": f(b["kg"]), "loss_by_level": {k: loss_by.get(k) or v for k, v in LEVEL_LOSS.items()}},
+        ))
+
+    # --- 7/8. roasted coffee: resting, sample, cupping result
+    last_to = (await q("SELECT sent_to FROM cupping_samples WHERE sent_to IS NOT NULL ORDER BY sent_at DESC LIMIT 1")).scalar()
+    roasted = (await q("""
+        SELECT b.code, b.kg, b.grade, b.roast_level, b.rest_until, b.cup_approved, b.cup_score, r.roasted_at, r.code AS roast,
+               (SELECT cs.code FROM cupping_samples cs WHERE cs.batch_id = b.id ORDER BY cs.sent_at DESC LIMIT 1) AS sample
+        FROM stock_batches b JOIN roasts r ON r.id = b.roast_id
+        WHERE b.status = 'IN_STOCK' AND b.product = 'ROASTED_BEANS' AND b.kg > 0.0005 ORDER BY r.roasted_at
+    """)).mappings().all()
+    skus = [dict(s) | {"grams": f(s["grams"])} for s in (await q("SELECT code, name, grams, kind FROM pack_skus WHERE active ORDER BY sort")).mappings()]
+    for b in roasted:
+        resting = b["rest_until"] is not None and b["rest_until"] > now
+        lvl = f"{nice(b['roast_level'])} roast" if b["roast_level"] else "Roasted"
+        sub = " · ".join(x for x in (b["code"], lvl, b["grade"] and nice(b["grade"])) if x)
+        if b["cup_approved"] is True:
+            if resting:
+                tasks.append(_task(f"wait:{b['code']}", "wait", "rest", [b["code"]], "Resting before packing",
+                                   f"{sub} · cup {f(b['cup_score'])} · ready {iso(b['rest_until'])}", b["kg"], b["roasted_at"],
+                                   "ROASTED_BEANS", None, None, {}, {"until": iso(b["rest_until"])}))
+                continue
+            kgv = f(b["kg"]) or 0
+            use = (await q("""SELECT cr.recommended_use FROM cupping_samples cs JOIN cupping_results cr ON cr.sample_id = cs.id
+                              JOIN stock_batches x ON x.id = cs.batch_id WHERE x.code = :c ORDER BY cr.decided_at DESC LIMIT 1""",
+                           {"c": b["code"]})).scalar()
+            g250 = next((s for s in skus if s["code"] == "BAG_250"), None)
+            drip = next((s for s in skus if s["kind"] == "DRIP"), None)
+            lines = {}
+            if use == "DRIP_BAG" and drip:
+                lines[drip["code"]] = max(1, int((kgv * 1000 - 20) // drip["grams"]))
+            elif g250:
+                lines["BAG_250"] = max(1, int((kgv * 1000 - 20) // 250))
+            age = age_days(b["roasted_at"]) or 0
+            tasks.append(_task(
+                f"pack:{b['code']}", "pack", "ready", [b["code"]], f"Pack · cup score {f(b['cup_score'])}", sub, b["kg"], b["roasted_at"],
+                "ROASTED_BEANS", f"Roasted {age:.0f} days ago" if age > 21 else None, "Pack it",
+                {"lines": lines, "grind": "FILTER" if use in ("FILTER", "DRIP_BAG") else "WHOLE"},
+                {"max_kg": kgv, "skus": skus, "use": use},
+            ))
+        elif b["cup_approved"] is False:
+            tasks.append(_task(f"wait:{b['code']}", "rejected", "cupping", [b["code"]], "Not approved at cupping",
+                               f"{sub} · score {f(b['cup_score'])}", b["kg"], b["roasted_at"], "ROASTED_BEANS",
+                               "Decide: blend, sell as second grade or roast again", None, {}, {}))
+        elif b["sample"] is None:
+            tasks.append(_task(
+                f"sample:{b['code']}", "sample", "rest" if resting else "cupping", [b["code"]], "Send a sample to the QC grader", sub, b["kg"], b["roasted_at"],
+                "ROASTED_BEANS", None if resting else ("Rested: send the sample" if (age_days(b["roasted_at"]) or 0) > 7 else None),
+                "Send sample", {"grams": int(min(250, (f(b["kg"]) or 0) * 1000)), "sent_to": last_to or ""},
+                {"resting": resting, "until": iso(b["rest_until"])},
+            ))
+    # samples waiting for a final result
+    smp = (await q("""
+        SELECT cs.code, cs.sent_at, cs.sent_to, cs.status, b.code AS batch, b.roast_level, b.kg,
+               s.code AS session,
+               (SELECT AVG(total) FROM cupping_scores x WHERE x.sample_id = cs.id AND x.role = 'GRADER') AS grader,
+               (SELECT AVG(total) FROM cupping_scores x WHERE x.sample_id = cs.id AND x.role <> 'GRADER') AS class_avg,
+               (SELECT COUNT(DISTINCT cupper_name) FROM cupping_scores x WHERE x.sample_id = cs.id AND x.role <> 'GRADER') AS cuppers,
+               (SELECT array_agg(DISTINCT n) FROM cupping_scores x, unnest(x.notes) n WHERE x.sample_id = cs.id AND x.role = 'GRADER') AS notes
+        FROM cupping_samples cs JOIN stock_batches b ON b.id = cs.batch_id
+        LEFT JOIN LATERAL (SELECT s.code FROM cupping_session_samples ss JOIN cupping_sessions s ON s.id = ss.session_id
+                           WHERE ss.sample_id = cs.id ORDER BY s.created_at DESC LIMIT 1) s ON true
+        WHERE cs.status <> 'FINAL' ORDER BY cs.sent_at
+    """)).mappings().all()
+    for s in smp:
+        score = f(s["grader"]) if s["grader"] is not None else f(s["class_avg"])
+        a = age_days(s["sent_at"]) or 0
+        tasks.append(_task(
+            f"final:{s['code']}", "final", "cupping", [s["code"], s["batch"]], "Cupping result",
+            " · ".join(x for x in (s["code"], s["batch"], s["sent_to"] and f"with {s['sent_to']}",
+                                   s["session"] and f"session {s['session']}") if x),
+            None, s["sent_at"], "ROASTED_BEANS", f"Out {a:.0f} days without a result" if a > 7 else None,
+            "Approve result" if score is not None else None,
+            {"final_score": round(score * 4) / 4 if score is not None else None, "approved": (score or 0) >= 80,
+             "use": LEVEL_USE.get(s["roast_level"] or "", "OMNI"), "notes": list(s["notes"] or [])},
+            {"session": s["session"], "grader": f(s["grader"]), "class_avg": f(s["class_avg"]), "cuppers": s["cuppers"]},
+        ))
+
+    order = {k: i for i, (k, *_) in enumerate(STAGES)}
+    tasks.sort(key=lambda t: (t["action"] is None, t["urgent"] is None, order.get(t["stage"], 99), -(t["age_days"] or 0)))
+    counts = {}
+    for t in tasks:
+        if t["action"]:
+            counts[t["stage"]] = counts.get(t["stage"], 0) + 1
+    return {"as_of": iso(now), "tasks": tasks, "counts": counts, "locations": locations, "skus": skus,
+            "stages": [{"key": k, "title": t} for k, t, *_ in STAGES]}

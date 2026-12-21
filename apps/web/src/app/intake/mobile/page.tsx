@@ -1375,64 +1375,36 @@ export default function FieldIntakePage() {
         )}
       </div>
 
-      {/* Journal */}
-      <section className="mt-10">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-muted">Deliveries on this tablet</h2>
-          <span className="text-xs text-muted">{records.length}</span>
-        </div>
-        <ul className="mt-3 space-y-2">
-          {records.slice(0, 30).map((x) => (
-            <li key={x.localId} className="glass rounded-2xl px-4 py-3">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="font-medium text-ink">{x.farmerName}</div>
-                  <div className="tabular text-sm text-muted">
-                    {x.netWeightKg} kg · {rs(x.serverPayoutRs ?? x.totalPayoutRs)}
-                    {x.lotCode ? ` · ${x.lotCode}` : ''}
-                    {x.paymentMethod ? ` · ${PAY_DONE[x.paymentMethod]}` : ''}
+      {/* Only deliveries the server refused stay visible, so they can be fixed and sent again. */}
+      {records.some((x) => x.syncStatus === 'FAILED') && (
+        <section className="mt-8 space-y-2">
+          {records
+            .filter((x) => x.syncStatus === 'FAILED')
+            .map((x) => (
+              <div key={x.localId} className="flex items-center justify-between gap-3 rounded-2xl border border-cherry/30 bg-cherry-soft px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-cherry">
+                    Not accepted: {x.farmerName} · {x.netWeightKg} kg
                   </div>
+                  <div className="text-xs text-cherry">{x.errorMessage}</div>
                 </div>
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                    x.syncStatus === 'SYNCED'
-                      ? 'bg-leaf-soft text-leaf'
-                      : x.syncStatus === 'FAILED'
-                      ? 'bg-cherry-soft text-cherry'
-                      : 'bg-honey-soft text-honey'
-                  }`}
-                >
-                  {x.syncStatus === 'SYNCED' ? 'Uploaded' : x.syncStatus === 'FAILED' ? 'Not accepted' : 'Waiting'}
-                </span>
+                {x.supplierId && (
+                  <button
+                    type="button"
+                    className="min-h-10 shrink-0 rounded-xl border border-cherry/30 bg-white px-3 text-sm font-semibold text-cherry"
+                    onClick={async () => {
+                      await markIntakeForRetry(x.localId);
+                      await loadRecords();
+                      sync();
+                    }}
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
-              {x.syncStatus === 'SYNCED' && x.serverPayoutRs !== undefined && x.serverPayoutRs !== x.totalPayoutRs && (
-                <p className="mt-1 text-xs text-honey">
-                  Server booked {rs(x.serverPayoutRs)} (tablet showed {rs(x.totalPayoutRs)}).
-                </p>
-              )}
-              {x.syncStatus === 'FAILED' && (
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <p className="text-xs text-cherry">{x.errorMessage}</p>
-                  {x.supplierId && (
-                    <button
-                      type="button"
-                      className="text-xs font-semibold text-gold-deep"
-                      onClick={async () => {
-                        await markIntakeForRetry(x.localId);
-                        await loadRecords();
-                        sync();
-                      }}
-                    >
-                      Retry
-                    </button>
-                  )}
-                </div>
-              )}
-            </li>
-          ))}
-          {records.length === 0 && <li className="text-sm text-muted">No deliveries recorded on this tablet yet.</li>}
-        </ul>
-      </section>
+            ))}
+        </section>
+      )}
     </div>
     </div>
   );

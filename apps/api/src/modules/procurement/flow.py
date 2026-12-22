@@ -629,7 +629,7 @@ async def work(db: AsyncSession = Depends(get_db_session)):
 
     # --- 2. receive what is on the road
     cons = (await q("""
-        SELECT c.id, c.code, c.dispatched_at, c.vehicle_no, c.driver_name, c.carrier, c.kind, c.expected_at, COALESCE(a.name, 'Farmer, direct') AS frm, b.name AS dest
+        SELECT c.id, c.code, c.dispatched_at, c.vehicle_no, c.driver_name, c.carrier, c.kind, c.expected_at, c.to_location_id, COALESCE(a.name, 'Farmer, direct') AS frm, b.name AS dest
         FROM consignments c LEFT JOIN stock_locations a ON a.id = c.from_location_id JOIN stock_locations b ON b.id = c.to_location_id
         WHERE c.status = 'DISPATCHED' ORDER BY c.dispatched_at
     """)).mappings().all()
@@ -649,7 +649,7 @@ async def work(db: AsyncSession = Depends(get_db_session)):
             items[0]["raw_variety"] if items else None, f"On the road {a:.0f} days" if a > 2 else None, "Weigh in and place",
             {"weights": {str(i["intake_lot_id"]): f(i["sent_kg"]) for i in items},
              "places": {g["key"]: g["suggested"] for g in pg["groups"] if g["suggested"]}},
-            {"id": str(c["id"]), "needs_place": pg["needs_place"], "groups": pg["groups"], "items": [{"lot_id": str(i["intake_lot_id"]), "code": i["master_lot_code"], "product": i["raw_variety"],
+            {"id": str(c["id"]), "location_id": str(c["to_location_id"]), "needs_place": pg["needs_place"], "groups": pg["groups"], "items": [{"lot_id": str(i["intake_lot_id"]), "code": i["master_lot_code"], "product": i["raw_variety"],
                                             "farmer": i["full_name"], "sent_kg": f(i["sent_kg"])} for i in items]},
         ))
 
@@ -671,7 +671,7 @@ async def work(db: AsyncSession = Depends(get_db_session)):
             f"place:{b['code']}", "put_away", stage_of.get(b["product"], "raw"), [b["code"]], f"Put away {PNAME.get(b['product'], '')}",
             " · ".join(x for x in (b["code"], b["grade"] and nice(b["grade"]), b["loc"], "not in a store place yet") if x),
             b["kg"], b["t"], b["product"], "Not placed: it cannot move on until it is in a store place", "Place it",
-            {"position_id": best["id"] if best else None}, {"options": opts},
+            {"position_id": best["id"] if best else None}, {"options": opts, "location_id": str(b["location_id"])},
         ))
 
     # --- 3. start milling raw coffee in the store

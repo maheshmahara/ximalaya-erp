@@ -39,6 +39,7 @@ export const NAV: NavGroup[] = [
   {
     label: "Store",
     items: [
+      { label: "Store room", href: "/store/room" },
       { label: "Central store", href: "/store" },
       { label: "Warehouse", href: "/warehouse" },
     ],

@@ -10,7 +10,8 @@
  * rest of the system (store place first, approvals above the admin's limits).
  */
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMapFullscreen } from '@/components/map/useMapFullscreen';
 import RackRoom3D from '@/components/store/RackRoom3D';
 import { rackUnits, type RackFace } from '@/components/store/Rack3D';
 import { PRODUCT_COLOR } from '@/components/store/colors';
@@ -362,6 +363,15 @@ export default function StoreRoomPage() {
   const [sel, setSel] = useState<Sel | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set(['arriving', 'loose', 'store', 'out']));
   const [tab, setTab] = useState<string>('');
+  const [popup, setPopup] = useState(true);
+  const [treeOpen, setTreeOpen] = useState(true);
+  const [full, setFull] = useState(false);
+  const [resetKey, setResetKey] = useState(0);
+  const wrap = useRef<HTMLDivElement>(null);
+  useMapFullscreen(full, setFull, wrap);
+  useEffect(() => {
+    if (window.innerWidth < 1600) setTreeOpen(false);
+  }, []);
   const [flash, setFlash] = useState<string | null>(null);
   const [formErr, setFormErr] = useState<string | null>(null);
 
@@ -425,9 +435,10 @@ export default function StoreRoomPage() {
     return n;
   });
   /** choose a node, and unfold the branches down to it */
-  const choose = (s: Sel, also: string[] = []) => {
+  const choose = (s: Sel, also: string[] = [], t = '') => {
     setSel(s);
-    setTab('');
+    setTab(t);
+    setPopup(true);
     setFormErr(null);
     setOpen((o) => new Set([...Array.from(o), ...also]));
   };
@@ -509,7 +520,7 @@ export default function StoreRoomPage() {
         {list.length > 1 && (
           <div className="mb-3 flex flex-wrap gap-1.5" role="tablist">
             {list.map(([k, l]) => (
-              <button key={k} type="button" role="tab" aria-selected={cur === k} onClick={() => { setTab(k); setFormErr(null); }} className={`min-h-10 rounded-full px-4 text-sm font-semibold ${cur === k ? 'bg-[#1e1d21] text-gold-bright' : 'bg-white text-ink'}`}>
+              <button key={k} type="button" role="tab" aria-selected={cur === k} onClick={() => { setTab(k); setFormErr(null); }} className={`min-h-10 rounded-full px-4 text-sm font-semibold ${cur === k ? 'bg-[#1e1d21] text-gold-bright' : 'border border-white/60 bg-white/55 text-ink'}`}>
                 {l}
               </button>
             ))}
@@ -532,11 +543,78 @@ export default function StoreRoomPage() {
     ) : null;
   };
 
+  /** everything there is to do in a part of the store (null = the whole store) */
+  interface Todo {
+    key: string;
+    topic: string;
+    title: string;
+    sub: string;
+    tone: string;
+    go: () => void;
+  }
+  const todosIn = (ids: string[] | null): Todo[] => {
+    const inScope = (ov?.batches ?? []).filter((b) => (ids ? !!b.position_id && ids.includes(b.position_id) : true));
+    const out: Todo[] = [];
+    if (!ids) {
+      arriving.forEach((t) => out.push({ key: t.id, topic: 'Receive', title: `Receive ${t.codes[0]}`, sub: t.sub, tone: 'bg-[#e0a020]', go: () => choose({ k: 'con', id: t.id }, ['arriving']) }));
+      loose.forEach((b) => out.push({ key: `p:${b.code}`, topic: 'Put in a box', title: `${b.code} · ${PNAME[b.product]}`, sub: `${kg(b.kg)} · not in a box yet`, tone: 'bg-honey', go: () => choose({ k: 'batch', id: b.code }, ['loose'], 'place') }));
+    }
+    inScope
+      .filter((b) => b.position_id && (b.moisture_flag === 'REDRY' || b.moisture_flag === 'WATCH' || b.check_due))
+      .forEach((b) => out.push({
+        key: `m:${b.code}`,
+        topic: 'Take moisture',
+        title: `${b.code} · ${PNAME[b.product]}`,
+        sub: `${b.position}${b.last_moisture_pct != null ? ` · last ${b.last_moisture_pct} %` : ''} · ${b.moisture_flag === 'REDRY' ? 're-dry' : b.moisture_flag === 'WATCH' ? 'watch' : 'check due'}`,
+        tone: b.moisture_flag === 'REDRY' ? 'bg-cherry' : 'bg-honey',
+        go: () => choose({ k: 'batch', id: b.code }, pathTo(b.position_id), 'moist'),
+      }));
+    inScope.forEach((b) => {
+      if (!b.position_id) return;
+      tasksFor(b.code).forEach((t) => out.push({ key: t.id, topic: 'Send out', title: `${t.action}: ${b.code}`, sub: `${PNAME[b.product]} · ${kg(b.kg)} · ${b.position}`, tone: 'bg-[#2e8b57]', go: () => choose({ k: 'batch', id: b.code }, pathTo(b.position_id), `t:${t.id}`) }));
+    });
+    return out;
+  };
+  const TodoList = ({ items, empty }: { items: Todo[]; empty: string }) => {
+    if (!items.length) return <p className="rounded-xl border border-white/60 bg-white/40 px-3 py-3 text-sm text-muted">{empty}</p>;
+    const topics = items.map((x) => x.topic).filter((x, i, a) => a.indexOf(x) === i);
+    return (
+      <div className="space-y-3">
+        {topics.map((tp) => (
+          <div key={tp}>
+            <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink/60">
+              {tp} · {items.filter((x) => x.topic === tp).length}
+            </div>
+            <ul className="space-y-1">
+              {items.filter((x) => x.topic === tp).map((x) => (
+                <li key={x.key}>
+                  <button type="button" onClick={x.go} className="flex min-h-11 w-full items-center gap-2.5 rounded-xl border border-white/60 bg-white/55 px-3 py-1.5 text-left transition hover:bg-white/80">
+                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${x.tone}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold text-ink">{x.title}</span>
+                      <span className="block truncate text-xs text-muted">{x.sub}</span>
+                    </span>
+                    <span className="shrink-0 text-xs font-semibold text-gold-deep">Do it ›</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    );
+  };
+  const allTodos = todosIn(null);
+
   let panel: ReactNode = null;
   let title = '';
   let sub = '';
-  if (!sel || sel.k === 'section') {
-    const id = sel?.id ?? 'store';
+  if (!sel || (sel.k === 'section' && sel.id === 'store')) {
+    title = 'Jobs in the store';
+    sub = `${allTodos.length} things to do · ${kg(placedKg, 0)} in ${usedBoxes} places`;
+    panel = <TodoList items={allTodos} empty="Nothing waiting. Every batch is in a box and checked." />;
+  } else if (sel.k === 'section') {
+    const id = sel.id;
     title = { arriving: 'Arriving', loose: 'Not placed', store: 'In the store', out: 'Going out' }[id];
     sub = {
       arriving: `${arriving.length} deliveries on the road to this store · ${kg(arrivingKg, 0)}`,
@@ -555,7 +633,7 @@ export default function StoreRoomPage() {
       <ul className="space-y-1.5">
         {list.map((x) => (
           <li key={x.key}>
-            <button type="button" onClick={() => choose(x.s, x.s.k === 'batch' ? pathTo(ov?.batches.find((b) => b.code === x.s.id)?.position_id ?? null) : [])} className="flex min-h-12 w-full items-center gap-3 rounded-xl bg-white px-3 py-2 text-left">
+            <button type="button" onClick={() => choose(x.s, x.s.k === 'batch' ? pathTo(ov?.batches.find((b) => b.code === x.s.id)?.position_id ?? null) : [])} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-white/60 bg-white/55 px-3 py-2 text-left transition hover:bg-white/80">
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-semibold text-ink">{x.a}</span>
                 <span className="block truncate text-xs text-muted">{x.b}</span>
@@ -620,18 +698,22 @@ export default function StoreRoomPage() {
     const bs = byPos.get(box.id) ?? [];
     title = `Box ${box.code}`;
     sub = `${Math.round(box.kg)} of ${box.capacity_kg ?? '–'} kg${box.rack_level ? ` · shelf ${box.rack_level}` : ''}${box.label ? ` · ${box.label}` : ''}`;
+    const todo = todosIn([box.id]);
     panel = tabs(
       [
+        ['todo', `To do here (${todo.length})`],
         ['in', `In this box (${bs.length})`],
         ['count', 'Count the box'],
       ],
       (k) =>
-        k === 'in' ? (
+        k === 'todo' ? (
+          <TodoList items={todo} empty={bs.length ? 'Nothing to do in this box right now. Count it or open a batch.' : 'Empty box. Put coffee from “Not placed” here.'} />
+        ) : k === 'in' ? (
           bs.length ? (
             <ul className="space-y-1.5">
               {bs.map((b) => (
                 <li key={b.code}>
-                  <button type="button" onClick={() => choose({ k: 'batch', id: b.code })} className="flex min-h-12 w-full items-center gap-3 rounded-xl bg-white px-3 py-2 text-left">
+                  <button type="button" onClick={() => choose({ k: 'batch', id: b.code })} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-white/60 bg-white/55 px-3 py-2 text-left transition hover:bg-white/80">
                     <BatchImg product={b.product} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-semibold text-ink">{b.code}</span>
@@ -660,7 +742,15 @@ export default function StoreRoomPage() {
     const bs = batchesIn(ids);
     title = sel.k === 'side' ? `${sel.rack} · ${SIDES.find(([f]) => f === sel.face)?.[1]}` : sel.id;
     sub = `${kg(bs.reduce((a, b) => a + b.kg, 0), 0)} in ${ids.filter((i) => (posById.get(i)?.kg ?? 0) > 0.001).length} of ${ids.length} places`;
-    panel = <CountForm batches={bs} what={title} saved={saved} fail={setFormErr} />;
+    const todo = todosIn(ids);
+    const what = title;
+    panel = tabs(
+      [
+        ['todo', `To do here (${todo.length})`],
+        ['count', sel.k === 'rack' ? 'Count the rack' : sel.k === 'side' ? 'Count this wall' : 'Count it all'],
+      ],
+      (k) => (k === 'todo' ? <TodoList items={todo} empty="Nothing waiting here. All checked and nothing ready to go." /> : <CountForm batches={bs} what={what} saved={saved} fail={setFormErr} />),
+    );
   } else if (sel.k === 'out') {
     const ts = outOf(sel.id);
     title = OUT.find(([k]) => k === sel.id)![1];
@@ -682,86 +772,83 @@ export default function StoreRoomPage() {
     );
   }
 
-  const flowStep = (id: 'arriving' | 'loose' | 'store' | 'out', label: string, value: string, note: string, tone: string) => (
-    <button type="button" onClick={() => choose({ k: 'section', id }, [id])} aria-pressed={same(sel, { k: 'section', id })} className={`relative min-w-[150px] flex-1 rounded-2xl border px-3 py-2 text-left transition ${same(sel, { k: 'section', id }) ? 'border-gold bg-white/15' : 'border-white/10 bg-white/5 hover:bg-white/10'}`}>
-      <span className="flex items-center gap-2 text-[11px] uppercase tracking-[0.14em] text-night-muted">
-        <span className={`h-2 w-2 rounded-full ${tone}`} /> {label}
-      </span>
-      <span className="tabular block font-display text-xl text-white">{value}</span>
-      <span className="block truncate text-[11px] text-night-muted">{note}</span>
+  const chip = (id: 'arriving' | 'loose' | 'store', label: string, value: string, tone: string) => (
+    <button type="button" onClick={() => choose({ k: 'section', id }, [id])} aria-pressed={same(sel, { k: 'section', id })} className={`flex min-h-10 items-center gap-2 rounded-xl border px-3 text-left text-xs transition ${same(sel, { k: 'section', id }) ? 'border-gold bg-white/80' : 'border-white/60 bg-white/40 hover:bg-white/70'}`}>
+      <span className={`h-2 w-2 rounded-full ${tone}`} />
+      <span className="text-ink/70">{label}</span>
+      <span className="tabular font-semibold text-ink">{value}</span>
     </button>
   );
-  const arrow = <span className="hidden shrink-0 self-center text-gold-bright md:block" aria-hidden>›</span>;
 
   return (
-    <div className="xi-stage min-h-screen">
-      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        <div className="glass-night relative overflow-hidden rounded-3xl px-6 py-5">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/ximalaya-mark.png" alt="" aria-hidden className="pointer-events-none absolute -bottom-8 -right-6 w-64 opacity-[0.16]" />
-          <div className="relative flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <div className="text-[11px] uppercase tracking-[0.22em] text-night-muted">Ximalaya · Walk through the store</div>
-              <h1 className="gold-text mt-1 font-display text-4xl">Store room</h1>
-              <p className="mt-1 text-sm text-night-text">
-                {ov ? `${kg(ov.total_kg, 0)} in store · ${usedBoxes} places in use${totalCap ? ` · ${Math.round((placedKg / totalCap) * 100)} % full` : ''}` : 'Loading…'} · pick a box or a batch, then do the job
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {ov && ov.stores.length > 1 && (
-                <select value={ov.location_id} onChange={(e) => { setStore(e.target.value); setSel(null); }} aria-label="Store" className="min-h-11 rounded-xl border border-white/20 bg-white/10 px-3 text-sm text-white">
-                  {ov.stores.map((s) => (
-                    <option key={s.id} value={s.id} className="text-ink">
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <Link href="/workspace" className="inline-flex min-h-11 items-center rounded-xl border border-white/20 bg-white/5 px-4 text-sm text-night-text">
-                Workspace
-              </Link>
-              <Link href="/store" className="inline-flex min-h-11 items-center rounded-xl border border-white/20 bg-white/5 px-4 text-sm text-night-text">
-                Central store
-              </Link>
-            </div>
-          </div>
-          {/* the coffee's way through the store */}
-          <div className="relative mt-5 flex flex-col gap-2 md:flex-row">
-            {flowStep('arriving', 'Arriving', String(arriving.length), arriving.length ? kg(arrivingKg, 0) + ' on the road' : 'nothing on the road', 'bg-[#e0a020]')}
-            {arrow}
-            {flowStep('loose', 'Not placed', String(loose.length), loose.length ? kg(looseKg, 0) + ' to put away' : 'all in boxes', loose.length ? 'bg-honey' : 'bg-[#2e8b57]')}
-            {arrow}
-            {flowStep('store', 'In boxes', kg(placedKg, 0), `${usedBoxes} places in use`, 'bg-[#2e8b57]')}
-            {arrow}
-            <div className="flex min-w-[220px] flex-[1.6] flex-col gap-1">
-              <button type="button" onClick={() => choose({ k: 'section', id: 'out' }, ['out'])} className={`flex items-center justify-between rounded-xl border px-3 py-1 text-left text-[11px] uppercase tracking-[0.14em] text-night-muted ${same(sel, { k: 'section', id: 'out' }) ? 'border-gold bg-white/15' : 'border-white/10 bg-white/5'}`}>
-                <span className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-[#c8453b]" /> Going out</span>
-                <span className="tabular text-white">{outTasks.length}</span>
-              </button>
-              <div className="grid grid-cols-2 gap-1">
-                {OUT.map(([k, l]) => (
-                  <button key={k} type="button" onClick={() => choose({ k: 'out', id: k }, ['out'])} className={`flex items-center justify-between rounded-lg border px-2.5 py-1 text-xs ${same(sel, { k: 'out', id: k }) ? 'border-gold bg-white/15 text-white' : 'border-white/10 bg-white/5 text-night-text'}`}>
-                    {l} <span className="tabular font-semibold text-gold-bright">{outOf(k).length}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {err && <p className="mt-4 rounded-xl bg-cherry-soft px-4 py-3 text-sm text-cherry">{err}</p>}
-        {flash && (
-          <div role="status" className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[#e6f3ea] px-4 py-3 text-sm text-[#1f5e3a]">
-            <span>✓ {flash}</span>
-            <button type="button" onClick={() => setFlash(null)} className="text-xs underline">
-              hide
-            </button>
-          </div>
+    <div ref={wrap} className={`${full ? 'fixed inset-0 z-[60]' : 'relative h-[calc(100dvh-65px)] min-h-[560px]'} overflow-hidden bg-[#2c2a27]`}>
+      {/* the room fills the page */}
+      <div className="absolute inset-0">
+        {unit ? (
+          <RackRoom3D
+            bare
+            resetKey={resetKey}
+            height="h-full"
+            title={unit.name}
+            boxes={unit.boxes}
+            levels={unit.levels}
+            selectedId={box?.id ?? null}
+            dimIds={sel?.k === 'side' ? new Set(unit.boxes.filter((b) => b.face !== sel.face).map((b) => b.id)) : undefined}
+            onBox={(b) => choose({ k: 'box', id: b.id }, pathTo(b.id), 'todo')}
+          />
+        ) : (
+          <div className="grid h-full place-items-center text-sm text-night-muted">{ov ? 'No rack set up yet: add one in Central store → Edit layout.' : 'Opening the store room…'}</div>
         )}
+      </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(300px,400px)_minmax(0,1fr)]">
-          {/* ---------------- the tree ---------------- */}
-          <nav aria-label="Store tree" className="glass min-w-0 self-start rounded-3xl p-3 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+      {/* top bar */}
+      <div className={`absolute inset-x-3 top-3 z-10 flex flex-wrap items-center gap-2 rounded-2xl px-4 py-2.5 room-glass border border-white/50 bg-[rgba(255,250,242,0.42)] shadow-[0_10px_40px_rgba(20,10,5,0.35)] backdrop-blur-2xl backdrop-saturate-150`}>
+        <div className="mr-2 min-w-0 shrink-0">
+          <h1 className="font-display text-2xl leading-tight text-ink">Store room</h1>
+          <p className="truncate text-xs text-ink/70">
+            {ov ? `${kg(ov.total_kg, 0)} in store${totalCap ? ` · ${Math.round((placedKg / totalCap) * 100)} % full` : ''}${unit ? ` · ${unit.name}` : ''}` : 'Loading…'}
+          </p>
+        </div>
+        <div className="hidden flex-1 flex-wrap items-center gap-1.5 md:flex">
+          {chip('arriving', 'Arriving', String(arriving.length), 'bg-[#e0a020]')}
+          <span className="text-ink/40" aria-hidden>›</span>
+          {chip('loose', 'Not placed', String(loose.length), loose.length ? 'bg-honey' : 'bg-[#2e8b57]')}
+          <span className="text-ink/40" aria-hidden>›</span>
+          {chip('store', 'In boxes', kg(placedKg, 0), 'bg-[#2e8b57]')}
+          <span className="text-ink/40" aria-hidden>›</span>
+          <button type="button" onClick={() => choose({ k: 'section', id: 'out' }, ['out'])} title={OUT.map(([k, l]) => `${l}: ${outOf(k).length}`).join(' · ')} className={`flex min-h-10 items-center gap-2 rounded-xl border px-3 text-xs transition ${same(sel, { k: 'section', id: 'out' }) ? 'border-gold bg-white/80' : 'border-white/60 bg-white/40 hover:bg-white/70'}`}>
+            <span className="h-2 w-2 rounded-full bg-[#c8453b]" />
+            <span className="text-ink/70">Going out</span> <span className="tabular font-semibold text-ink">{outTasks.length}</span>
+          </button>
+        </div>
+        <div className="ml-auto flex items-center gap-1.5">
+          {ov && ov.stores.length > 1 && (
+            <select value={ov.location_id} onChange={(e) => { setStore(e.target.value); setSel(null); }} aria-label="Store" className="min-h-10 rounded-xl border border-white/60 bg-white/50 px-2 text-sm text-ink">
+              {ov.stores.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <button type="button" onClick={() => { setSel(null); setPopup(true); setTab(''); }} className="gold-fill min-h-10 rounded-xl px-3 text-sm font-semibold">
+            Jobs {allTodos.length ? `(${allTodos.length})` : ''}
+          </button>
+          <button type="button" onClick={() => setTreeOpen((v) => !v)} aria-pressed={treeOpen} className="min-h-10 rounded-xl border border-white/60 bg-white/40 px-3 text-sm text-ink hover:bg-white/70">
+            Tree
+          </button>
+          <button type="button" onClick={() => setResetKey((n) => n + 1)} className="hidden min-h-10 rounded-xl border border-white/60 bg-white/40 px-3 text-sm text-ink hover:bg-white/70 sm:block">
+            Reset view
+          </button>
+          <button type="button" onClick={() => setFull((v) => !v)} aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen' : 'Full screen'} className="grid min-h-10 w-10 place-items-center rounded-xl border border-white/60 bg-white/40 text-ink hover:bg-white/70">
+            {full ? '⤡' : '⤢'}
+          </button>
+        </div>
+      </div>
+
+      {/* the tree, floating on the left */}
+      {treeOpen && (
+        <nav aria-label="Store tree" className={`absolute bottom-3 left-3 top-[140px] z-10 md:top-[84px] w-[min(330px,calc(100%-1.5rem))] overflow-y-auto rounded-3xl p-2.5 room-glass border border-white/50 bg-[rgba(255,250,242,0.42)] shadow-[0_10px_40px_rgba(20,10,5,0.35)] backdrop-blur-2xl backdrop-saturate-150`}>
             <ul className="space-y-0.5">
               <Node depth={0} icon={<Icon c="bg-[#fbe9c4] text-[#8a5a00]">🚚</Icon>} label="Arriving" sub={arriving.length ? `${arriving.length} on the road` : 'nothing on the road'} right={arriving.length ? kg(arrivingKg, 0) : ''} open={open.has('arriving')} onToggle={arriving.length ? () => toggle('arriving') : undefined} selected={same(sel, { k: 'section', id: 'arriving' })} onSelect={() => choose({ k: 'section', id: 'arriving' }, ['arriving'])}>
                 {arriving.map((t) => (
@@ -782,7 +869,7 @@ export default function StoreRoomPage() {
                         const sk = `side:${u.name}:${face}`;
                         return (
                           <Node key={face} depth={2} icon={<Icon c="bg-[#0f6e5f]/15 text-[#0f6e5f]">┃</Icon>} label={name} sub={bx.map((b) => b.code).join(' · ')} right={kg(bx.reduce((a, b) => a + b.kg, 0), 0)} warn={bx.some((b) => b.flag)} open={open.has(sk)} onToggle={() => toggle(sk)} selected={same(sel, { k: 'side', id: sk, rack: u.name, face })} onSelect={() => choose({ k: 'side', id: sk, rack: u.name, face }, [sk])}>
-                            {bx.slice().reverse().map((b) => boxNode(posById.get(b.id)!, 3, `Box ${b.code} · shelf ${b.level}`))}
+                            {bx.slice().reverse().map((b) => boxNode(posById.get(b.id)!, 3, `${b.code} · shelf ${b.level}`))}
                           </Node>
                         );
                       })}
@@ -813,47 +900,50 @@ export default function StoreRoomPage() {
                 })}
               </Node>
             </ul>
-          </nav>
+        </nav>
+      )}
 
-          {/* ---------------- the room and the job ---------------- */}
-          <div className="min-w-0 space-y-4">
-            {unit && (
-              <div className="overflow-hidden rounded-3xl bg-[#2c2a27] shadow-lg">
-                <RackRoom3D
-                  height="h-[min(46vh,380px)]"
-                  title={unit.name}
-                  boxes={unit.boxes}
-                  levels={unit.levels}
-                  selectedId={box?.id ?? null}
-                  dimIds={sel?.k === 'side' ? new Set(unit.boxes.filter((b) => b.face !== sel.face).map((b) => b.id)) : undefined}
-                  onBox={(b) => choose({ k: 'box', id: b.id }, pathTo(b.id))}
-                />
-              </div>
-            )}
-            <section className="glass rounded-3xl p-5" aria-live="polite">
-              {!ov ? (
-                <p className="text-sm text-muted">Loading the store…</p>
-              ) : (
-                <>
-                  <div className="mb-4 flex items-start gap-3">
-                    {batch && IMG[batch.product] && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={IMG[batch.product]} alt="" className="h-14 w-14 shrink-0 rounded-full object-cover shadow" />
-                    )}
-                    {sel?.k === 'box' && box && <span className="mt-1 scale-150"><Crate p={box} /></span>}
-                    <div className="min-w-0">
-                      <h2 className="font-display text-2xl text-ink">{title}</h2>
-                      <p className="text-sm text-muted">{sub}</p>
-                    </div>
-                  </div>
-                  {panel}
-                  {formErr && <p className="mt-3 rounded-xl bg-cherry-soft px-3 py-2 text-sm text-cherry">{formErr}</p>}
-                </>
-              )}
-            </section>
-          </div>
+      {/* messages */}
+      {(flash || err) && (
+        <div role="status" className={`absolute left-1/2 top-[84px] z-20 flex max-w-[min(560px,90%)] -translate-x-1/2 items-center gap-3 rounded-2xl px-4 py-2.5 text-sm ${err ? 'bg-cherry-soft/90 text-cherry' : 'bg-[#e6f3ea]/90 text-[#1f5e3a]'} shadow-lg backdrop-blur`}>
+          <span>{err ?? `✓ ${flash}`}</span>
+          <button type="button" onClick={() => { setFlash(null); setErr(null); }} className="text-xs underline">
+            hide
+          </button>
         </div>
-      </div>
+      )}
+
+      {/* the job pop-up, on the right */}
+      {popup ? (
+        <section aria-live="polite" aria-label="Jobs" className={`absolute bottom-3 right-3 top-[42%] z-10 flex md:top-[84px] w-[min(440px,calc(100%-1.5rem))] flex-col rounded-3xl room-glass border border-white/50 bg-[rgba(255,250,242,0.42)] shadow-[0_10px_40px_rgba(20,10,5,0.35)] backdrop-blur-2xl backdrop-saturate-150`}>
+          <div className="flex items-start gap-3 border-b border-white/50 px-5 pb-3 pt-4">
+            {batch && IMG[batch.product] && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={IMG[batch.product]} alt="" className="h-12 w-12 shrink-0 rounded-full object-cover shadow" />
+            )}
+            {sel?.k === 'box' && box && <span className="mt-1 scale-125"><Crate p={box} /></span>}
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-xl leading-tight text-ink">{title}</h2>
+              <p className="text-xs text-ink/70">{sub}</p>
+            </div>
+            <button type="button" onClick={() => setPopup(false)} aria-label="Close" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/60 bg-white/50 text-ink hover:bg-white/80">
+              ×
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-3">
+            {!ov ? <p className="text-sm text-muted">Loading the store…</p> : panel}
+            {formErr && <p className="mt-3 rounded-xl bg-cherry-soft px-3 py-2 text-sm text-cherry">{formErr}</p>}
+          </div>
+        </section>
+      ) : (
+        <button type="button" onClick={() => setPopup(true)} className={`absolute bottom-4 right-4 z-10 rounded-2xl px-4 py-3 text-sm font-semibold text-ink room-glass border border-white/50 bg-[rgba(255,250,242,0.42)] shadow-[0_10px_40px_rgba(20,10,5,0.35)] backdrop-blur-2xl backdrop-saturate-150`}>
+          {title} · open jobs
+        </button>
+      )}
+
+      <p className="pointer-events-none absolute bottom-4 left-1/2 z-0 -translate-x-1/2 rounded-full bg-[#1e1d21]/60 px-3 py-1 text-xs text-night-text backdrop-blur">
+        Drag to look around · tap a box for its jobs
+      </p>
     </div>
   );
 }

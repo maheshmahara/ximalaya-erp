@@ -200,3 +200,9 @@ body {
     animation: none;
   }
 }
+
+/* Store room: glass panels over the 3D room. Darker secondary text so it reads on any wall colour. */
+.room-glass {
+  --color-muted: #4b4037;
+  color: #1e1d21;
+}

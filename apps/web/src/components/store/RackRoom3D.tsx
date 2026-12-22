@@ -32,6 +32,10 @@ interface Props {
   onBox?: (b: RackBox) => void;
   dimIds?: Set<string>;
   height?: string;
+  /** no title, hint or reset button drawn over the room (the page draws its own) */
+  bare?: boolean;
+  /** change this number to put the camera back */
+  resetKey?: number;
 }
 
 function webglOk() {
@@ -98,7 +102,7 @@ function bagTexture(T: Three, color: string) {
 }
 
 // ---------- the scene ----------
-export default function RackRoom3D({ title, boxes, levels = 3, selectedId, onBox, dimIds, height = 'h-[min(70vh,560px)]' }: Props) {
+export default function RackRoom3D({ title, boxes, levels = 3, selectedId, onBox, dimIds, height = 'h-[min(70vh,560px)]', bare, resetKey }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const labels = useRef<HTMLDivElement>(null);
   const api = useRef<{ update: (p: Props) => void; reset: () => void } | null>(null);
@@ -565,9 +569,13 @@ export default function RackRoom3D({ title, boxes, levels = 3, selectedId, onBox
     api.current?.update(latest.current);
   }, [key, mode]);
 
+  useEffect(() => {
+    if (resetKey) api.current?.reset();
+  }, [resetKey]);
+
   if (mode === 'flat') {
     return (
-      <div className="aspect-[8/5] w-full">
+      <div className={bare ? 'grid h-full w-full place-items-center bg-[#2c2a27] p-4' : 'aspect-[8/5] w-full'}>
         <Rack3D title={title} boxes={boxes} levels={levels} selectedId={selectedId} onBox={onBox} dimIds={dimIds} />
       </div>
     );
@@ -579,7 +587,7 @@ export default function RackRoom3D({ title, boxes, levels = 3, selectedId, onBox
       <div ref={host} className="absolute inset-0 cursor-grab" />
       <div ref={labels} className="pointer-events-none absolute inset-0" />
       {mode === 'loading' && <div className="absolute inset-0 grid place-items-center text-sm text-night-muted">Opening the store room…</div>}
-      {title && (
+      {title && !bare && (
         <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-xl bg-[#1e1d21]/75 px-4 py-1.5 text-center backdrop-blur">
           <div className="font-serif text-base font-bold text-gold-bright">{title}</div>
           <div className="text-xs text-night-text">
@@ -587,6 +595,7 @@ export default function RackRoom3D({ title, boxes, levels = 3, selectedId, onBox
           </div>
         </div>
       )}
+      {!bare && (
       <button
         type="button"
         onClick={() => api.current?.reset()}
@@ -594,9 +603,12 @@ export default function RackRoom3D({ title, boxes, levels = 3, selectedId, onBox
       >
         Reset view
       </button>
+      )}
+      {!bare && (
       <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-[#1e1d21]/60 px-2.5 py-1 text-xs text-night-muted backdrop-blur">
         Drag to look around{onBox ? ' · tap a box' : ''}
       </div>
+      )}
     </div>
   );
 }

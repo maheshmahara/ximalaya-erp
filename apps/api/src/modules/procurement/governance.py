@@ -134,3 +134,52 @@ async def check_rate(db: AsyncSession, *, lot_code: str, product: str, rate: flo
         detail=f"Board रु {rng[0]:g}–{rng[1]:g}/kg · {kg:g} kg · lot {lot_code}. Payment waits for this approval.",
         payload={"product": product, "rate": rate, "kg": kg, "board": list(rng)},
     )
+
+
+# ------------------------------------------------------------------ store rule: placed first, then out
+
+async def places_needed(db: AsyncSession, location_id) -> bool:
+    """A place with store positions (the Central store) keeps every batch in a position."""
+    if location_id is None:
+        return False
+    return bool((await db.execute(text("SELECT 1 FROM store_positions WHERE location_id = :l AND active LIMIT 1"),
+                                  {"l": location_id})).scalar())
+
+
+async def suggest_places(db: AsyncSession, location_id, kg: float, n: int = 12) -> list:
+    """Store places for `kg`, best first: room for all of it, then empty ones, in code order (RAC-01, RAC-02…)."""
+    rows = (await db.execute(text("""
+        SELECT p.id, p.code, p.label, p.pos_type, p.capacity_kg, COALESCE(SUM(b.kg), 0) AS used, COUNT(b.id) AS batches
+        FROM store_positions p
+        LEFT JOIN stock_batches b ON b.position_id = p.id AND b.status = 'IN_STOCK' AND b.kg > 0
+        WHERE p.location_id = :l AND p.active
+        GROUP BY p.id
+    """), {"l": location_id})).mappings().all()
+    out = []
+    for r in rows:
+        cap = float(r["capacity_kg"]) if r["capacity_kg"] is not None else None
+        used = float(r["used"])
+        free = None if cap is None else round(cap - used, 1)
+        out.append({"id": str(r["id"]), "code": r["code"], "label": r["label"] or r["code"], "type": r["pos_type"],
+                    "capacity_kg": cap, "used_kg": round(used, 1), "free_kg": free, "batches": r["batches"],
+                    "fits": free is None or free >= kg - 0.05})
+    out.sort(key=lambda x: (not x["fits"], x["used_kg"] > 0, x["free_kg"] is None, x["code"]))
+    return out[:n]
+
+
+async def require_placed(db: AsyncSession, rows) -> None:
+    """Refuses to move coffee out of the store before it has been put in a store place."""
+    from fastapi import HTTPException
+    loose = [r for r in rows if r.get("position_id") is None]
+    if not loose:
+        return
+    locs = list({r["location_id"] for r in loose if r.get("location_id") is not None})
+    if not locs:
+        return
+    with_places = {x for x in (await db.execute(text(
+        "SELECT DISTINCT location_id FROM store_positions WHERE active AND location_id = ANY(:l)"), {"l": locs})).scalars()}
+    bad = [r["code"] for r in loose if r.get("location_id") in with_places]
+    if bad:
+        raise HTTPException(status_code=409, detail=(
+            f"{', '.join(bad[:3])} {'is' if len(bad) == 1 else 'are'} not in a store place yet. "
+            "Put it away first (Central store or Workspace → Put away); coffee only goes out from a store place."))

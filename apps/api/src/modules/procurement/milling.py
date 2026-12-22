@@ -160,6 +160,8 @@ async def start_run(body: RunStart, db: AsyncSession = Depends(get_db_session)):
         SELECT id, code, product, kg, status, location_id, position_id FROM stock_batches WHERE code = ANY(:c) FOR UPDATE
     """), {"c": codes})).mappings().all()}
     allowed = tuple(p for p, k in proc["routing"].items() if k == body.kind)
+    from apps.api.src.modules.procurement.governance import require_placed
+    await require_placed(db, list(bs.values()))
     products = set()
     for i in body.inputs:
         b = bs.get(i.batch_code)

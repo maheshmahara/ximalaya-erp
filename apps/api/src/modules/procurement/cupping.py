@@ -132,10 +132,12 @@ async def send_sample(body: SampleIn, db: AsyncSession = Depends(get_db_session)
     seen = (await db.execute(text("SELECT code FROM cupping_samples WHERE client_ref = :r"), {"r": body.client_ref})).scalar()
     if seen:
         return {"code": seen, "duplicate": True}
-    b = (await db.execute(text("SELECT id, code, product, kg, status, position_id FROM stock_batches WHERE code = :c FOR UPDATE"),
+    b = (await db.execute(text("SELECT id, code, product, kg, status, position_id, location_id FROM stock_batches WHERE code = :c FOR UPDATE"),
                           {"c": body.batch_code})).mappings().first()
     if not b or b["status"] != "IN_STOCK" or b["product"] != "ROASTED_BEANS":
         raise HTTPException(status_code=422, detail=f"{body.batch_code} is not roasted coffee in the store.")
+    from apps.api.src.modules.procurement.governance import require_placed
+    await require_placed(db, [dict(b)])
     kg = (Decimal(body.grams) / 1000).quantize(Decimal("0.001"))
     if kg > b["kg"]:
         raise HTTPException(status_code=422, detail=f"{b['code']} has only {float(b['kg']) * 1000:g} g left.")

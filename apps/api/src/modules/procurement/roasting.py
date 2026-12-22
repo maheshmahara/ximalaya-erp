@@ -236,6 +236,8 @@ async def record(body: RoastIn, db: AsyncSession = Depends(get_db_session)):
     bs = {r["code"]: r for r in (await db.execute(text("""
         SELECT id, code, product, kg, status, kind, location_id, position_id, grade FROM stock_batches WHERE code = ANY(:c) FOR UPDATE
     """), {"c": codes})).mappings().all()}
+    from apps.api.src.modules.procurement.governance import require_placed
+    await require_placed(db, list(bs.values()))
     for i in body.inputs:
         b = bs.get(i.batch_code)
         if not b or b["status"] != "IN_STOCK":

@@ -252,6 +252,51 @@ class ReceiveIn(BaseModel):
     received_by: Optional[str] = Field(default=None, max_length=80)
     note: Optional[str] = Field(default=None, max_length=300)
     items: List[ReceiveItem] = Field(..., min_length=1)
+    # where each new batch goes in the store: product (mixed batch) or lot id (kept-separate micro-lot) -> store place
+    places: Optional[dict] = None
+
+
+def _groups(items):
+    """The batches a receipt makes: one mixed batch per product, one per kept-separate delivery."""
+    out = {}
+    for i in items:
+        w = float(i["sent_kg"])
+        if i["keep_separate"]:
+            out[str(i["intake_lot_id"])] = {"key": str(i["intake_lot_id"]), "product": i["raw_variety"], "kind": "MICRO",
+                                            "kg": w, "lots": [i["master_lot_code"]]}
+        else:
+            g = out.setdefault(i["raw_variety"], {"key": i["raw_variety"], "product": i["raw_variety"], "kind": "MIXED", "kg": 0.0, "lots": []})
+            g["kg"] += w
+            g["lots"].append(i["master_lot_code"])
+    return list(out.values())
+
+
+async def place_groups(db, consignment_id):
+    """Where the coffee on this truck should go in the store, suggested per batch it will make."""
+    from apps.api.src.modules.procurement.governance import places_needed, suggest_places
+    c = (await db.execute(text("SELECT id, to_location_id FROM consignments WHERE id = :id"), {"id": consignment_id})).mappings().first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Consignment not found.")
+    items = (await db.execute(text("""
+        SELECT i.intake_lot_id, i.sent_kg, i.keep_separate, l.raw_variety, l.master_lot_code
+        FROM consignment_items i JOIN intake_lots l ON l.id = i.intake_lot_id WHERE i.consignment_id = :id
+    """), {"id": consignment_id})).mappings().all()
+    need = await places_needed(db, c["to_location_id"])
+    groups = _groups(items)
+    taken = set()
+    for g in groups:
+        g["options"] = await suggest_places(db, c["to_location_id"], g["kg"]) if need else []
+        best = next((o for o in g["options"] if o["fits"] and o["id"] not in taken), None) or (g["options"][0] if g["options"] else None)
+        g["suggested"] = best["id"] if best else None
+        if best:
+            taken.add(best["id"])
+    return {"needs_place": need, "groups": groups}
+
+
+@router.get("/transfers/{consignment_id}/places")
+async def receive_places(consignment_id: UUID, db: AsyncSession = Depends(get_db_session)):
+    """Suggested store places for each batch this truck will make."""
+    return await place_groups(db, consignment_id)
 
 
 @router.post("/transfers/{consignment_id}/receive")
@@ -299,8 +344,22 @@ async def receive(consignment_id: UUID, body: ReceiveIn, db: AsyncSession = Depe
             mixed.setdefault(i["raw_variety"], []).append(entry)
 
     batches = []
+    from apps.api.src.modules.procurement.governance import places_needed
+    need_place = await places_needed(db, c["to_location_id"])
+    places = {str(k): str(v) for k, v in (body.places or {}).items() if v}
+    keys = set(mixed) | {str(m[1]) for m in micro}
+    if need_place:
+        if any(k not in places for k in keys):
+            raise HTTPException(status_code=422, detail="Choose a store place for each batch before confirming the arrival: "
+                                                        "coffee goes into a store place as it arrives.")
+        ok = {str(r[0]) for r in (await db.execute(text(
+            "SELECT id FROM store_positions WHERE active AND location_id = :l AND id = ANY(CAST(:p AS uuid[]))"),
+            {"l": c["to_location_id"], "p": list(set(places.values()))})).all()}
+        if any(places[k] not in ok for k in keys):
+            raise HTTPException(status_code=422, detail="A chosen place is not in the store this truck went to.")
 
-    async def make_batch(kind, product, parts):
+    async def make_batch(kind, product, parts, key=None):
+        pos = places.get(key) if need_place else None
         code = await next_code(db, "stock_batches", "BAT")
         kg = sum((p[1] for p in parts), Decimal("0"))
         ms = [(p[1], p[2]) for p in parts if p[2] is not None and p[1] > 0]
@@ -308,26 +367,28 @@ async def receive(consignment_id: UUID, body: ReceiveIn, db: AsyncSession = Depe
         moist = (sum((w * m for w, m in ms), Decimal("0")) / wkg).quantize(Decimal("0.1")) if wkg > 0 else None
         bid = (await db.execute(text("""
             INSERT INTO stock_batches (code, kind, product, location_id, consignment_id, kg, moisture_pct, created_at,
-                                       last_moisture_pct, last_checked_at)
-            VALUES (:code, :kind, :p, :loc, :c, :kg, :m, :at, :m, CASE WHEN CAST(:m AS numeric) IS NULL THEN NULL ELSE CAST(:at AS timestamptz) END)
+                                       last_moisture_pct, last_checked_at, position_id)
+            VALUES (:code, :kind, :p, :loc, :c, :kg, :m, :at, :m, CASE WHEN CAST(:m AS numeric) IS NULL THEN NULL ELSE CAST(:at AS timestamptz) END,
+                    CAST(:pos AS uuid))
             RETURNING id
         """), {"code": code, "kind": kind, "p": product, "loc": c["to_location_id"], "c": consignment_id,
-               "kg": kg, "m": moist, "at": now})).scalar()
+               "kg": kg, "m": moist, "at": now, "pos": pos})).scalar()
         for lot_id, w, _ in parts:
             await db.execute(text("INSERT INTO stock_batch_sources (batch_id, intake_lot_id, kg) VALUES (:b, :l, :kg)"),
                              {"b": bid, "l": lot_id, "kg": w})
         await db.execute(text("""
-            INSERT INTO stock_movements (batch_id, kind, kg_change, kg_after, moisture_pct, note, recorded_by, at, client_ref)
-            VALUES (:b, 'RECEIPT', :kg, :kg, :m, :note, :by, :at, :cref)
-        """), {"b": bid, "kg": kg, "m": moist, "note": f"Received from {c['code']}", "by": body.received_by,
-               "at": now, "cref": f"receipt-{bid}"})
-        batches.append({"code": code, "kind": kind, "product": product, "kg": float(kg),
+            INSERT INTO stock_movements (batch_id, kind, kg_change, kg_after, moisture_pct, to_position_id, note, recorded_by, at, client_ref)
+            VALUES (:b, 'RECEIPT', :kg, :kg, :m, CAST(:pos AS uuid), :note, :by, :at, :cref)
+        """), {"b": bid, "kg": kg, "m": moist, "pos": pos, "note": f"Received from {c['code']}" + (" and put away" if pos else ""),
+               "by": body.received_by, "at": now, "cref": f"receipt-{bid}"})
+        place = (await db.execute(text("SELECT code FROM store_positions WHERE id = CAST(:p AS uuid)"), {"p": pos})).scalar() if pos else None
+        batches.append({"code": code, "kind": kind, "product": product, "kg": float(kg), "place": place,
                         "moisture_pct": float(moist) if moist is not None else None, "deliveries": len(parts)})
 
     for product, parts in sorted(mixed.items()):
-        await make_batch("MIXED", product, parts)
+        await make_batch("MIXED", product, parts, product)
     for product, lot_id, w, m in micro:
-        await make_batch("MICRO", product, [(lot_id, w, m)])
+        await make_batch("MICRO", product, [(lot_id, w, m)], str(lot_id))
 
     await db.execute(text("""
         UPDATE intake_lots SET lot_state = 'RECEIVED', current_location_id = :loc

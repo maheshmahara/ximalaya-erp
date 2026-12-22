@@ -929,6 +929,17 @@ function Receive({ o, onClose, onDone }: { o: Order; onClose: () => void; onDone
   const [wet, setWet] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // the store place it goes into: coffee is placed as it arrives
+  const [pl, setPl] = useState<{ needs_place: boolean; options: { id: string; code: string; label: string; free_kg: number | null; used_kg: number; fits: boolean }[] } | null>(null);
+  const [place, setPlace] = useState('');
+  useEffect(() => {
+    api<NonNullable<typeof pl>>(`/api/procurement/hub/places?kg=${Math.max(1, o.kg - o.kg_received)}`)
+      .then((d) => {
+        setPl(d);
+        setPlace(d.options.find((x) => x.fits)?.id ?? d.options[0]?.id ?? '');
+      })
+      .catch(() => setPl({ needs_place: false, options: [] }));
+  }, [o.kg, o.kg_received]);
   const readings = [v.r1, v.r2, v.r3].map(num).filter((x): x is number => x != null);
   const moist = readings.length ? Math.round((readings.reduce((a, b) => a + b, 0) / readings.length) * 10) / 10 : null;
   const tooWet = moist != null && o.max_moisture != null && moist > o.max_moisture;
@@ -950,6 +961,7 @@ function Receive({ o, onClose, onDone }: { o: Order; onClose: () => void; onDone
           rate: num(v.rate),
           invoice_no: v.invoice || null,
           micro_lot: micro,
+          position_id: pl?.needs_place ? place || null : null,
           accept_wet: wet,
           received_by: v.by || null,
           note: v.note || null,
@@ -1030,8 +1042,22 @@ function Receive({ o, onClose, onDone }: { o: Order; onClose: () => void; onDone
           Owed to {o.supplier.name}: <b className="tabular text-ink">{rs(net * rt)}</b> — pay it in Farmer payments.
         </p>
       )}
+      {pl?.needs_place && (
+        <Field label="Store place it goes into" hint="Coffee is put in a store place as it arrives; it only moves on from there.">
+          <select value={place} onChange={(e) => setPlace(e.target.value)} className={inp}>
+            <option value="">— choose a place —</option>
+            {pl.options.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.code}
+                {x.free_kg != null ? ` · ${x.free_kg} kg free` : ' · open floor'}
+                {x.used_kg > 0 ? ` (has ${x.used_kg} kg)` : ' (empty)'}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       {err && <p className="mt-3 rounded-xl bg-cherry-soft px-3 py-2 text-sm text-cherry">{err}</p>}
-      <button type="button" disabled={busy || !(net > 0) || (readings.length > 0 && readings.length < 3) || (tooWet && !wet)} onClick={save} className="gold-fill mt-4 min-h-12 w-full rounded-xl font-semibold disabled:opacity-40">
+      <button type="button" disabled={busy || !(net > 0) || (readings.length > 0 && readings.length < 3) || (tooWet && !wet) || !pl || (pl.needs_place && !place)} onClick={save} className="gold-fill mt-4 min-h-12 w-full rounded-xl font-semibold disabled:opacity-40">
         Receive into the Central store
       </button>
     </Sheet>

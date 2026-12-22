@@ -29,7 +29,7 @@ SCREENS = {"SCREEN_18": "Screen 18+", "SCREEN_16": "Screen 16–17", "SCREEN_14"
 USES = {"FILTER": "Filter", "ESPRESSO": "Espresso", "OMNI": "Filter & espresso", "DRIP_BAG": "Drip bags", "BLEND": "Blend"}
 
 ROASTED_SQL = """
-    SELECT b.id, b.code, b.kg, b.kind, b.grade, b.roast_level, b.rest_until, b.cup_score, b.cup_notes, b.cup_approved, b.created_at,
+    SELECT b.id, b.code, b.kg, b.kind, b.grade, b.roast_level, b.position_id, b.location_id, b.rest_until, b.cup_score, b.cup_notes, b.cup_approved, b.created_at,
            r.code AS roast, r.profile, r.roasted_at, p.code AS position,
            (SELECT cr.recommended_use FROM cupping_samples cs JOIN cupping_results cr ON cr.sample_id = cs.id
              WHERE cs.batch_id = b.id ORDER BY cr.decided_at DESC LIMIT 1) AS use,
@@ -127,6 +127,8 @@ async def pack(body: RunIn, db: AsyncSession = Depends(get_db_session)):
                           {"c": body.batch_code})).mappings().first()
     if not b:
         raise HTTPException(status_code=422, detail=f"{body.batch_code} is not roasted coffee in the store.")
+    from apps.api.src.modules.procurement.governance import require_placed
+    await require_placed(db, [dict(b)])
     now = datetime.now(timezone.utc)
     st, why = batch_state(b, now)
     if st in ("NOT_CUPPED", "REJECTED"):

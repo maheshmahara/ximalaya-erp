@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 type Stage = 'intake' | 'transit' | 'raw' | 'wet' | 'dry' | 'green' | 'rest' | 'cupping' | 'ready' | 'packed';
 interface Task {
   id: string;
-  type: 'dispatch' | 'receive' | 'mill_start' | 'process' | 'check' | 'finish' | 'roast' | 'sample' | 'final' | 'pack' | 'wait' | 'rejected';
+  type: 'dispatch' | 'receive' | 'put_away' | 'mill_start' | 'process' | 'check' | 'finish' | 'roast' | 'sample' | 'final' | 'pack' | 'wait' | 'rejected';
   stage: Stage;
   codes: string[];
   title: string;
@@ -319,6 +319,9 @@ function DispatchForm({ t, w, done, fail }: FormProps) {
 function ReceiveForm({ t, done, fail }: FormProps) {
   const items: { lot_id: string; code: string; product: string; farmer: string; sent_kg: number }[] = t.data.items;
   const [wt, setWt] = useState<Record<string, number>>(t.prefill.weights);
+  const [places, setPlaces] = useState<Record<string, string>>(t.prefill.places ?? {});
+  const groups: PlaceGroup[] = t.data.groups ?? [];
+  const placesOk = !t.data.needs_place || groups.every((g) => places[g.key]);
   const [by, setBy] = useState('');
   const [edit, setEdit] = useState(false);
   const { busy, run } = useBusy();
@@ -342,23 +345,109 @@ function ReceiveForm({ t, done, fail }: FormProps) {
           ))}
         </div>
       )}
+      {t.data.needs_place && (
+        <div className="mt-3 space-y-2">
+          <div className="text-xs text-muted">Put it in the store (filled with the best free places)</div>
+          {groups.map((g) => (
+            <div key={g.key}>
+              <div className="mb-1 text-sm text-ink">
+                {PNAME[g.product]}
+                {g.kind === 'MICRO' ? ' micro-lot' : ''} <span className="text-muted">· about {kg(g.kg)}</span>
+              </div>
+              <PlaceChips options={g.options} value={places[g.key] ?? null} onChange={(v) => setPlaces({ ...places, [g.key]: v })} />
+            </div>
+          ))}
+        </div>
+      )}
       <div className="mt-3">
         <Txt label="Received by" value={by} onChange={setBy} />
       </div>
       <Go
         busy={busy}
+        disabled={!placesOk}
         onClick={() =>
           run(async () => {
             const r = await post(`/api/procurement/transfers/${t.data.id}/receive`, {
               received_by: by || null,
+              places: t.data.needs_place ? places : null,
               items: items.map((i) => ({ lot_id: i.lot_id, received_kg: wt[i.lot_id] ?? i.sent_kg })),
             });
-            const bs: { code: string; product: string; kg: number }[] = r.batches ?? [];
-            done(`${r.code} received: ${kg(r.received_kg)} into ${bs.map((b) => b.code).join(', ')}.`, bs.map((b) => b.code));
+            const bs: { code: string; product: string; kg: number; place?: string | null }[] = r.batches ?? [];
+            done(`${r.code} received: ${kg(r.received_kg)} into ${bs.map((b) => `${b.code}${b.place ? ` in ${b.place}` : ''}`).join(', ')}.`, bs.map((b) => b.code));
           }, fail)
         }
       >
         Receive {kg(got)}
+      </Go>
+    </>
+  );
+}
+
+interface PlaceOpt {
+  id: string;
+  code: string;
+  label: string;
+  free_kg: number | null;
+  used_kg: number;
+  fits: boolean;
+}
+interface PlaceGroup {
+  key: string;
+  product: string;
+  kind: string;
+  kg: number;
+  options: PlaceOpt[];
+}
+
+/** Store places as tap targets: best free places first */
+function PlaceChips({ options, value, onChange }: { options: PlaceOpt[]; value: string | null; onChange: (v: string) => void }) {
+  if (!options.length) return <p className="text-sm text-cherry">No store places set up yet: add them in Central store → Layout.</p>;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          onClick={() => onChange(o.id)}
+          aria-pressed={value === o.id}
+          className={`min-h-11 rounded-xl border px-3 text-left text-sm ${value === o.id ? 'border-roast bg-roast text-white' : o.fits ? 'border-line bg-white text-ink' : 'border-honey/40 bg-honey-soft text-honey'}`}
+        >
+          <span className="block font-semibold">{o.code}</span>
+          <span className={`block text-[11px] ${value === o.id ? 'text-white/80' : 'text-muted'}`}>
+            {o.free_kg != null ? `${o.free_kg} kg free` : 'open floor'}
+            {o.used_kg > 0 ? ` · has ${o.used_kg}` : ' · empty'}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function PutAwayForm({ t, done, fail }: FormProps) {
+  const [pos, setPos] = useState<string | null>(t.prefill.position_id);
+  const [by, setBy] = useState('');
+  const { busy, run } = useBusy();
+  const opts: PlaceOpt[] = t.data.options ?? [];
+  const chosen = opts.find((o) => o.id === pos);
+  return (
+    <>
+      <p className="mb-2 text-xs text-muted">Coffee only moves on from a store place. Pick where it is stored (best free places first).</p>
+      <PlaceChips options={opts} value={pos} onChange={setPos} />
+      {chosen && !chosen.fits && <p className="mt-2 text-xs text-honey">Only {chosen.free_kg} kg free in {chosen.code}.</p>}
+      <div className="mt-3 max-w-xs">
+        <Txt label="Put away by" value={by} onChange={setBy} />
+      </div>
+      <Go
+        busy={busy}
+        disabled={!pos}
+        onClick={() =>
+          run(async () => {
+            await post(`/api/procurement/store/batches/${t.codes[0]}/put-away`, { client_ref: ref(), position_id: pos, recorded_by: by || null });
+            done(`${t.codes[0]} is in ${chosen?.code ?? 'the store'}.`, [t.codes[0]]);
+          }, fail)
+        }
+      >
+        Place it in {chosen?.code ?? '…'}
       </Go>
     </>
   );
@@ -730,6 +819,7 @@ function PackForm({ t, w, done, fail }: FormProps) {
 const FORMS: Partial<Record<Task['type'], (p: FormProps) => JSX.Element>> = {
   dispatch: DispatchForm,
   receive: ReceiveForm,
+  put_away: PutAwayForm,
   mill_start: MillStartForm,
   process: ProcessForm,
   check: CheckForm,

@@ -112,7 +112,7 @@ const STATION: Record<StageKey, { img?: string; icon?: ReactNode; step: string }
 };
 const PAGE: Record<string, string> = {
   '/intake': 'Intake dashboard',
-  '/procurement/transfers': 'Transfers',
+  '/procurement/transfers': 'Delivery schedule',
   '/store': 'Central store',
   '/milling': 'Milling',
   '/roasting': 'Roasting',

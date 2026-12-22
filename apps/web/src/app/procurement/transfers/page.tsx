@@ -38,6 +38,20 @@ interface Item {
   intake_moisture_pct: number | null;
   received_moisture_pct: number | null;
 }
+interface PlaceOption {
+  id: string;
+  code: string;
+  label: string;
+  type: string;
+  capacity_kg: number | null;
+  used_kg: number;
+  free_kg: number | null;
+  fits: boolean;
+}
+interface PlaceGroups {
+  needs_place: boolean;
+  groups: { key: string; product: string; kind: string; kg: number; lots: string[]; options: PlaceOption[]; suggested: string | null }[];
+}
 interface Consignment {
   id: string;
   code: string;
@@ -192,6 +206,18 @@ function ReceivePanel({ c, onDone }: { c: Consignment; onDone: (msg: string) => 
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // where each batch goes in the store: coffee is placed as it arrives, nothing moves on from an unplaced batch
+  const [pl, setPl] = useState<PlaceGroups | null>(null);
+  const [places, setPlaces] = useState<Record<string, string>>({});
+  useEffect(() => {
+    api<PlaceGroups>(`/api/procurement/transfers/${c.id}/places`)
+      .then((d) => {
+        setPl(d);
+        setPlaces(Object.fromEntries(d.groups.filter((g) => g.suggested).map((g) => [g.key, g.suggested as string])));
+      })
+      .catch(() => setPl({ needs_place: false, groups: [] }));
+  }, [c.id]);
+  const placesOk = !pl || !pl.needs_place || pl.groups.every((g) => places[g.key]);
 
   const parsed = c.items.map((i) => {
     const r = rows[i.lot_id];
@@ -206,19 +232,20 @@ function ReceivePanel({ c, onDone }: { c: Consignment; onDone: (msg: string) => 
   const recv = parsed.reduce((a, p) => a + (Number.isFinite(p.got) ? p.got : 0), 0);
   // Matches the server: arrival may not be more than 5% above what was sent (scale check)
   const tooHigh = parsed.filter((p) => Number.isFinite(p.got) && p.got > p.i.sent_kg * 1.05);
-  const ok = parsed.every((p) => Number.isFinite(p.got) && p.got >= 0) && tooHigh.length === 0;
+  const ok = parsed.every((p) => Number.isFinite(p.got) && p.got >= 0) && tooHigh.length === 0 && placesOk && pl !== null;
 
   async function submit() {
     setBusy(true);
     setErr(null);
     try {
-      const d = await api<{ loss_kg: number; loss_pct: number; batches: { code: string; kind: string; product: string; kg: number }[] }>(
+      const d = await api<{ loss_kg: number; loss_pct: number; batches: { code: string; kind: string; product: string; kg: number; place?: string | null }[] }>(
         `/api/procurement/transfers/${c.id}/receive`,
         {
           method: 'POST',
           body: JSON.stringify({
             received_by: by.trim() || null,
             note: note.trim() || null,
+            places: pl?.needs_place ? places : null,
             items: parsed.map((p) => ({
               lot_id: p.i.lot_id,
               received_kg: Math.round(p.got * 1000) / 1000,
@@ -229,7 +256,7 @@ function ReceivePanel({ c, onDone }: { c: Consignment; onDone: (msg: string) => 
       );
       onDone(
         `${c.code} received: ${kg(recv)} arrived, ${kg(d.loss_kg)} lost (${d.loss_pct}%). New stock: ${d.batches
-          .map((b) => `${b.code} ${PRODUCTS[b.product]?.label ?? b.product}${b.kind === 'MICRO' ? ' micro-lot' : ''}`)
+          .map((b) => `${b.code} ${PRODUCTS[b.product]?.label ?? b.product}${b.kind === 'MICRO' ? ' micro-lot' : ''}${b.place ? ` in ${b.place}` : ''}`)
           .join(', ')}.`,
       );
     } catch (e) {
@@ -318,6 +345,44 @@ function ReceivePanel({ c, onDone }: { c: Consignment; onDone: (msg: string) => 
           </tbody>
         </table>
       </div>
+      {pl?.needs_place && (
+        <div className="mt-4 rounded-xl border border-line bg-paper p-3">
+          <div className="text-sm font-semibold text-ink">Put it in the store</div>
+          <p className="text-xs text-muted">Each batch goes into a store place as it arrives. Coffee only moves on (milling, roasting) from a store place.</p>
+          <div className="mt-2 space-y-2">
+            {pl.groups.map((g) => {
+              const chosen = g.options.find((o) => o.id === places[g.key]);
+              return (
+                <div key={g.key} className="grid items-center gap-2 sm:grid-cols-[1fr_260px]">
+                  <div className="text-sm">
+                    <Product p={g.product} /> {g.kind === 'MICRO' ? 'micro-lot ' : ''}
+                    <span className="tabular text-muted">· about {kg(g.kg)} · {g.lots.length} deliveries</span>
+                  </div>
+                  <div>
+                    <select
+                      value={places[g.key] ?? ''}
+                      onChange={(e) => setPlaces({ ...places, [g.key]: e.target.value })}
+                      aria-label={`Store place for ${g.product}`}
+                      className={field}
+                    >
+                      <option value="">— choose a place —</option>
+                      {g.options.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.code}
+                          {o.label && o.label !== o.code ? ` · ${o.label}` : ''}
+                          {o.free_kg != null ? ` · ${o.free_kg} kg free` : ' · open floor'}
+                          {o.used_kg > 0 ? ` (has ${o.used_kg} kg)` : ' (empty)'}
+                        </option>
+                      ))}
+                    </select>
+                    {chosen && !chosen.fits && <div className="mt-0.5 text-xs text-honey">Only {chosen.free_kg} kg free there: use another place or split later.</div>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="text-sm text-muted">
           Received by
@@ -343,7 +408,7 @@ function ReceivePanel({ c, onDone }: { c: Consignment; onDone: (msg: string) => 
       )}
       {err && <p className="mt-2 rounded-lg bg-cherry-soft px-3 py-2 text-sm text-cherry">{err}</p>}
       <button type="button" disabled={!ok || busy} onClick={submit} className="gold-fill mt-3 min-h-12 w-full rounded-xl font-semibold disabled:opacity-50">
-        {busy ? 'Saving…' : 'Confirm arrival and add to stock'}
+        {busy ? 'Saving…' : pl?.needs_place ? 'Confirm arrival and put it in the store' : 'Confirm arrival and add to stock'}
       </button>
     </div>
   );
@@ -498,7 +563,7 @@ export default function TransfersPage() {
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl text-ink">Transfers &amp; stock</h1>
+          <h1 className="font-display text-3xl text-ink">Delivery schedule</h1>
           <p className="mt-1 text-sm text-muted">From the collection point to the wet mill, store and dry mill</p>
         </div>
         <Link href="/intake" className="inline-flex min-h-11 items-center rounded-xl border border-line bg-paper px-4 text-sm text-ink">

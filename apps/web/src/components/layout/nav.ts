@@ -28,7 +28,7 @@ export const NAV: NavGroup[] = [
       { label: "Intake dashboard", href: "/intake" },
       { label: "Field intake", href: "/intake/mobile" },
       { label: "Farmer payments", href: "/procurement/payments" },
-      { label: "Transfers & stock", href: "/procurement/transfers" },
+      { label: "Delivery schedule", href: "/procurement/transfers" },
       { label: "Farm map", href: "/traceability/map" },
     ],
   },

@@ -427,6 +427,16 @@ class ReceiveIn(BaseModel):
     accept_wet: bool = False                                 # accept although above the order's moisture limit
     received_by: Optional[str] = Field(default=None, max_length=80)
     note: Optional[str] = Field(default=None, max_length=300)
+    position_id: Optional[UUID] = None                       # store place it goes into (needed when the store has places)
+
+
+@router.get("/places")
+async def places_for(kg: float = Query(..., gt=0), db: AsyncSession = Depends(get_db_session)):
+    """Suggested places in the Central store for a delivery of `kg`."""
+    from apps.api.src.modules.procurement.governance import places_needed, suggest_places
+    store = (await db.execute(text("SELECT id FROM stock_locations WHERE name ILIKE 'Central store' LIMIT 1"))).scalar()
+    need = await places_needed(db, store)
+    return {"needs_place": need, "options": await suggest_places(db, store, kg) if need else []}
 
 
 @router.post("/purchases/{code}/receive")
@@ -456,6 +466,12 @@ async def receive(code: str, body: ReceiveIn, db: AsyncSession = Depends(get_db_
             raise HTTPException(status_code=422, detail=f"Moisture {float(moist):g} % is above the order's limit of {float(po['max_moisture_pct']):g} %. Refuse it, or tick 'accept anyway'.")
     rate = body.rate or po["rate_npr"]
     store = (await db.execute(text("SELECT id FROM stock_locations WHERE name ILIKE 'Central store' LIMIT 1"))).scalar()
+    from apps.api.src.modules.procurement.governance import places_needed
+    if await places_needed(db, store):
+        if not body.position_id:
+            raise HTTPException(status_code=422, detail="Choose the store place this delivery goes into.")
+        if (await db.execute(text("SELECT location_id FROM store_positions WHERE id = :p AND active"), {"p": body.position_id})).scalar() != store:
+            raise HTTPException(status_code=422, detail="That place is not in the Central store.")
     if not store:
         raise HTTPException(status_code=500, detail="The Central store is not set up.")
     rcode = await next_code(db, "purchase_receipts", "GRN")
@@ -473,16 +489,16 @@ async def receive(code: str, body: ReceiveIn, db: AsyncSession = Depends(get_db_
            "loc": store, "ref": f"po-{body.client_ref}"})).scalar()
     bcode = await next_code(db, "stock_batches", "BAT")
     batch = (await db.execute(text("""
-        INSERT INTO stock_batches (code, kind, product, location_id, kg, moisture_pct, last_moisture_pct, last_checked_at, bag_count, created_at)
-        VALUES (:c, :k, :p, :loc, :kg, :m, :m, CASE WHEN CAST(:m AS numeric) IS NULL THEN NULL ELSE CAST(:at AS timestamptz) END, :bags, :at)
+        INSERT INTO stock_batches (code, kind, product, location_id, kg, moisture_pct, last_moisture_pct, last_checked_at, bag_count, created_at, position_id)
+        VALUES (:c, :k, :p, :loc, :kg, :m, :m, CASE WHEN CAST(:m AS numeric) IS NULL THEN NULL ELSE CAST(:at AS timestamptz) END, :bags, :at, :pos)
         RETURNING id
     """), {"c": bcode, "k": "MICRO" if body.micro_lot else "MIXED", "p": po["product"], "loc": store, "kg": net, "m": moist,
-           "at": now, "bags": body.bags})).scalar()
+           "at": now, "bags": body.bags, "pos": body.position_id})).scalar()
     await db.execute(text("INSERT INTO stock_batch_sources (batch_id, intake_lot_id, kg) VALUES (:b, :l, :kg)"), {"b": batch, "l": lot, "kg": net})
     await db.execute(text("""
-        INSERT INTO stock_movements (batch_id, kind, kg_change, kg_after, moisture_pct, note, recorded_by, at, client_ref)
-        VALUES (:b, 'RECEIPT', :kg, :kg, :m, :note, :by, :at, :ref)
-    """), {"b": batch, "kg": net, "m": moist, "note": f"Bought: {rcode} on {code}" + (f", invoice {body.invoice_no}" if body.invoice_no else ""),
+        INSERT INTO stock_movements (batch_id, kind, kg_change, kg_after, moisture_pct, to_position_id, note, recorded_by, at, client_ref)
+        VALUES (:b, 'RECEIPT', :kg, :kg, :m, :pos, :note, :by, :at, :ref)
+    """), {"b": batch, "kg": net, "m": moist, "pos": body.position_id, "note": f"Bought: {rcode} on {code}" + (f", invoice {body.invoice_no}" if body.invoice_no else ""),
            "by": body.received_by, "at": now, "ref": f"grn-{body.client_ref}"})
     await db.execute(text("""
         INSERT INTO purchase_receipts (code, po_id, received_at, gross_kg, tare_kg, net_kg, bags, moisture_pct, moisture_readings, defect_pct,

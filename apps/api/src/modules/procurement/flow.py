@@ -108,6 +108,7 @@ async def overview(db: AsyncSession = Depends(get_db_session)):
         SELECT b.code, b.product, b.kg, b.kind, b.created_at AS t, b.grade, b.process_method, b.rest_until,
                b.cup_approved, b.cup_score, b.last_moisture_pct, b.moisture_pct, b.roast_level,
                loc.name AS loc, p.label AS pos, r.roasted_at, r.code AS roast,
+               (b.position_id IS NULL AND EXISTS (SELECT 1 FROM store_positions sp WHERE sp.location_id = b.location_id AND sp.active)) AS loose,
                (SELECT cs.status FROM cupping_samples cs WHERE cs.batch_id = b.id ORDER BY cs.sent_at DESC LIMIT 1) AS sample_status,
                (SELECT cs.sent_at FROM cupping_samples cs WHERE cs.batch_id = b.id ORDER BY cs.sent_at DESC LIMIT 1) AS sample_at
         FROM stock_batches b
@@ -165,6 +166,13 @@ async def overview(db: AsyncSession = Depends(get_db_session)):
                     title = ("Result waits for admin approval" if b["sample_status"] == "FINAL"
                              else "Sample with the grader" if b["sample_status"] == "SENT" else "Being cupped")
                 out["cupping"].append(item(b["code"], title, sub, b["kg"], since, b["product"], att, extra))
+
+    # coffee not in a store place cannot move on: that comes first
+    loose = {b["code"] for b in batches if b["loose"]}
+    for key in ("raw", "green", "rest", "cupping", "ready"):
+        for it in out[key]:
+            if it["code"] in loose:
+                it["attention"] = "Not in a store place yet: put it away first"
 
     # 4/5. Mill runs in progress
     for r in (await q("""
@@ -626,13 +634,37 @@ async def work(db: AsyncSession = Depends(get_db_session)):
             WHERE i.consignment_id = :c ORDER BY l.raw_variety, s.full_name
         """, {"c": c["id"]})).mappings().all()
         a = age_days(c["dispatched_at"]) or 0
+        from apps.api.src.modules.procurement.transfers import place_groups
+        pg = await place_groups(db, c["id"])
         tasks.append(_task(
             f"receive:{c['code']}", "receive", "transit", [c["code"]], f"Receive {c['code']}", f"{c['frm']} → {c['dest']}"
             + (f" · {c['vehicle_no']}" if c["vehicle_no"] else ""), sum(f(i["sent_kg"]) for i in items), c["dispatched_at"],
             items[0]["raw_variety"] if items else None, f"On the road {a:.0f} days" if a > 2 else None, "Weigh it in",
-            {"weights": {str(i["intake_lot_id"]): f(i["sent_kg"]) for i in items}},
-            {"id": str(c["id"]), "items": [{"lot_id": str(i["intake_lot_id"]), "code": i["master_lot_code"], "product": i["raw_variety"],
+            {"weights": {str(i["intake_lot_id"]): f(i["sent_kg"]) for i in items},
+             "places": {g["key"]: g["suggested"] for g in pg["groups"] if g["suggested"]}},
+            {"id": str(c["id"]), "needs_place": pg["needs_place"], "groups": pg["groups"], "items": [{"lot_id": str(i["intake_lot_id"]), "code": i["master_lot_code"], "product": i["raw_variety"],
                                             "farmer": i["full_name"], "sent_kg": f(i["sent_kg"])} for i in items]},
+        ))
+
+    # --- 2b. put away: coffee in the store but not in a store place cannot move on until it is placed
+    from apps.api.src.modules.procurement.governance import suggest_places
+    loose = (await q("""
+        SELECT b.code, b.product, b.kg, b.kind, b.grade, b.created_at AS t, b.location_id, loc.name AS loc
+        FROM stock_batches b JOIN stock_locations loc ON loc.id = b.location_id
+        WHERE b.status = 'IN_STOCK' AND b.kg > 0.0005 AND b.position_id IS NULL
+          AND EXISTS (SELECT 1 FROM store_positions p WHERE p.location_id = b.location_id AND p.active)
+        ORDER BY b.created_at
+    """)).mappings().all()
+    unplaced = {b["code"] for b in loose}
+    stage_of = {"RED_CHERRY": "raw", "DRY_CHERRY": "raw", "PARCHMENT": "raw", "GREEN_BEANS": "green", "ROASTED_BEANS": "rest"}
+    for b in loose:
+        opts = await suggest_places(db, b["location_id"], f(b["kg"]) or 0)
+        best = next((o for o in opts if o["fits"]), opts[0] if opts else None)
+        tasks.append(_task(
+            f"place:{b['code']}", "put_away", stage_of.get(b["product"], "raw"), [b["code"]], f"Put away {PNAME.get(b['product'], '')}",
+            " · ".join(x for x in (b["code"], b["grade"] and nice(b["grade"]), b["loc"], "not in a store place yet") if x),
+            b["kg"], b["t"], b["product"], "Not placed: it cannot move on until it is in a store place", "Place it",
+            {"position_id": best["id"] if best else None}, {"options": opts},
         ))
 
     # --- 3. start milling raw coffee in the store
@@ -645,6 +677,8 @@ async def work(db: AsyncSession = Depends(get_db_session)):
         ORDER BY (b.product = 'RED_CHERRY') DESC, b.created_at
     """)).mappings().all()
     for b in raw:
+        if b["code"] in unplaced:
+            continue
         red = proc["routing"].get(b["product"], "DRY") == "WET"
         a = age_days(b["t"]) or 0
         tasks.append(_task(
@@ -725,6 +759,8 @@ async def work(db: AsyncSession = Depends(get_db_session)):
     """)).mappings().all()
     level = (lastr or {}).get("level") or "MEDIUM"
     for b in green:
+        if b["code"] in unplaced:
+            continue
         charge = round(min(float(lim["roaster_capacity_kg"]), f(b["kg"])), 2)
         tasks.append(_task(
             f"roast:{b['code']}", "roast", "green", [b["code"]], f"Roast {nice(b['grade']) or 'green beans'}",
@@ -745,6 +781,8 @@ async def work(db: AsyncSession = Depends(get_db_session)):
     """)).mappings().all()
     skus = [dict(s) | {"grams": f(s["grams"])} for s in (await q("SELECT code, name, grams, kind FROM pack_skus WHERE active ORDER BY sort")).mappings()]
     for b in roasted:
+        if b["code"] in unplaced:
+            continue
         resting = b["rest_until"] is not None and b["rest_until"] > now
         lvl = f"{nice(b['roast_level'])} roast" if b["roast_level"] else "Roasted"
         sub = " · ".join(x for x in (b["code"], lvl, b["grade"] and nice(b["grade"])) if x)

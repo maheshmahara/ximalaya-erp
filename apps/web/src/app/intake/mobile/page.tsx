@@ -11,6 +11,7 @@ import {
   IntakeRecord,
 } from '@/lib/offlineStore';
 import { useSerialScale } from '@/lib/useSerialScale';
+import Hint from '@/components/ui/Hint';
 import { PRODUCT_THEME } from '@/components/intake/ProductArt';
 
 // Round product photos (public/products), shown as the product buttons
@@ -246,7 +247,10 @@ function SignatureField({ onChange }: { onChange: (png: string | null) => void }
   return (
     <div className="glass rounded-2xl p-4">
       <div className="flex items-center justify-between">
-        <div className="text-sm text-muted">Farmer signature</div>
+        <div className="flex items-center gap-2 text-sm text-muted">
+          Farmer signature
+          {!signed && <Hint label="How to sign">Ask the farmer to sign with a finger.</Hint>}
+        </div>
         {signed && (
           <button
             type="button"
@@ -287,7 +291,6 @@ function SignatureField({ onChange }: { onChange: (png: string | null) => void }
           onChange(e.currentTarget.toDataURL('image/png'));
         }}
       />
-      {!signed && <div className="mt-1 text-xs text-muted">Ask the farmer to sign with a finger.</div>}
     </div>
   );
 }
@@ -1237,11 +1240,14 @@ export default function FieldIntakePage() {
               </div>
               <div className="text-right text-xs opacity-80">Quality record</div>
             </div>
-            <p className="text-xs text-muted">
-              Grade A: Brix 18 or more, floaters 5% or less, defects 3% or less, within {PULP_DEADLINE_HOURS} hours.
-              Grade B: Brix 15+, floaters up to 12%. Otherwise Grade C. The grade is recorded for quality; the price is
-              the rate agreed with the farmer on the next step.
-            </p>
+            <div className="flex items-center gap-2 text-xs text-muted">
+              How the grade is set
+              <Hint label="How the grade is set">
+                Grade A: Brix 18 or more, floaters 5% or less, defects 3% or less, within {PULP_DEADLINE_HOURS} hours. Grade B: Brix 15+,
+                floaters up to 12%. Otherwise Grade C. The grade is recorded for quality; the price is the rate agreed with the farmer on
+                the next step.
+              </Hint>
+            </div>
           </div>
         )}
 
@@ -1250,12 +1256,14 @@ export default function FieldIntakePage() {
           <div className="space-y-4">
             <div className="glass rounded-2xl p-4">
               <div className="flex items-baseline justify-between">
-                <div className="text-sm text-muted">Moisture readings (M1 meter)</div>
+                <div className="flex items-center gap-2 text-sm text-muted">
+                  Moisture readings (M1 meter)
+                  <Hint label="How to take readings">Take each reading from a different bag or spot in the lot.</Hint>
+                </div>
                 <div className="text-xs text-muted">
                   {moist.length} taken · min {MIN_MOISTURE_READINGS}, 5 recommended
                 </div>
               </div>
-              <p className="mt-1 text-xs text-muted">Take each reading from a different bag or spot in the lot.</p>
               <div className="mt-3 flex gap-2">
                 <input
                   inputMode="decimal"
@@ -1306,12 +1314,15 @@ export default function FieldIntakePage() {
               </p>
             )}
             {DRY_RULES[variety] && (
-              <p className="text-xs text-muted">
+              <div className="flex items-center gap-2 text-xs text-muted">
+                How the grade is set
+                <Hint label="How the grade is set">
                 Grade A: moisture {DRY_RULES[variety].moistA[0]}–{DRY_RULES[variety].moistA[1]}%, defects{' '}
                 {DRY_RULES[variety].defectA}% or less. Grade B: moisture {DRY_RULES[variety].moistB[0]}–
                 {DRY_RULES[variety].moistB[1]}%, defects up to {DRY_RULES[variety].defectB}%. Otherwise Grade C. The grade is
                 recorded for quality; the price is the rate agreed with the farmer on the next step.
-              </p>
+                </Hint>
+              </div>
             )}
           </div>
         )}
@@ -1381,7 +1392,13 @@ export default function FieldIntakePage() {
 
               {/* How the sacks reach us */}
               <div className="mt-4 rounded-2xl border border-gold/40 bg-white/70 p-4">
-                <div className="text-sm font-semibold text-ink">Getting the sacks to us</div>
+                <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                  Getting the sacks to us
+                  <Hint label="What happens next">
+                    Collection point: the delivery waits there until a truck takes it. Sent to the store: the store sees it on the Delivery
+                    schedule as on its way, and puts it in a store place when it arrives.
+                  </Hint>
+                </div>
                 <div className="mt-2 grid gap-2 sm:grid-cols-3">
                   {DELIVERY_MODES.map((m) => (
                     <button
@@ -1438,7 +1455,7 @@ export default function FieldIntakePage() {
                         ))}
                       </div>
                     </div>
-                    <p className="text-xs text-muted sm:col-span-3">The store sees it on the Delivery schedule as on its way, and puts it in a store place when it arrives.</p>
+
                   </div>
                 )}
               </div>

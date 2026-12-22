@@ -87,7 +87,7 @@ async def overview(db: AsyncSession = Depends(get_db_session)):
 
     # 2. On the road
     for r in (await q("""
-        SELECT c.code, c.dispatched_at AS t, c.vehicle_no, a.name AS frm, b.name AS dest,
+        SELECT c.code, c.dispatched_at AS t, c.vehicle_no, COALESCE(a.name, 'Farmer, direct') AS frm, b.name AS dest,
                SUM(i.sent_kg) AS kg, COUNT(i.*) AS lots,
                (SELECT l.raw_variety FROM consignment_items ci JOIN intake_lots l ON l.id = ci.intake_lot_id
                  WHERE ci.consignment_id = c.id GROUP BY l.raw_variety ORDER BY SUM(ci.sent_kg) DESC LIMIT 1) AS product
@@ -420,7 +420,7 @@ async def journey(code: str, db: AsyncSession = Depends(get_db_session)):
     # transfers carrying these lots (or this transfer)
     cons = (await q("""
         SELECT DISTINCT c.id, c.code, c.status, c.dispatched_at, c.received_at, c.vehicle_no, c.driver_name,
-               a.name AS frm, b.name AS dest,
+               COALESCE(a.name, 'Farmer, direct') AS frm, b.name AS dest,
                (SELECT SUM(sent_kg) FROM consignment_items WHERE consignment_id = c.id) AS sent,
                (SELECT SUM(received_kg) FROM consignment_items WHERE consignment_id = c.id) AS recv
         FROM consignments c
@@ -598,7 +598,7 @@ async def work(db: AsyncSession = Depends(get_db_session)):
     if lots:
         last = (await q("""
             SELECT from_location_id, to_location_id, vehicle_no, driver_name, driver_phone FROM consignments
-            WHERE status <> 'CANCELLED' ORDER BY dispatched_at DESC LIMIT 1
+            WHERE status <> 'CANCELLED' AND kind = 'TRUCK' ORDER BY dispatched_at DESC LIMIT 1
         """)).mappings().first()
         cps = [l for l in locations if l["kind"] == "COLLECTION_POINT"]
         dests = [l for l in locations if l["kind"] != "COLLECTION_POINT"]
@@ -623,8 +623,8 @@ async def work(db: AsyncSession = Depends(get_db_session)):
 
     # --- 2. receive what is on the road
     cons = (await q("""
-        SELECT c.id, c.code, c.dispatched_at, c.vehicle_no, c.driver_name, a.name AS frm, b.name AS dest
-        FROM consignments c JOIN stock_locations a ON a.id = c.from_location_id JOIN stock_locations b ON b.id = c.to_location_id
+        SELECT c.id, c.code, c.dispatched_at, c.vehicle_no, c.driver_name, c.carrier, c.kind, c.expected_at, COALESCE(a.name, 'Farmer, direct') AS frm, b.name AS dest
+        FROM consignments c LEFT JOIN stock_locations a ON a.id = c.from_location_id JOIN stock_locations b ON b.id = c.to_location_id
         WHERE c.status = 'DISPATCHED' ORDER BY c.dispatched_at
     """)).mappings().all()
     for c in cons:
@@ -638,7 +638,8 @@ async def work(db: AsyncSession = Depends(get_db_session)):
         pg = await place_groups(db, c["id"])
         tasks.append(_task(
             f"receive:{c['code']}", "receive", "transit", [c["code"]], f"Receive {c['code']}", f"{c['frm']} → {c['dest']}"
-            + (f" · {c['vehicle_no']}" if c["vehicle_no"] else ""), sum(f(i["sent_kg"]) for i in items), c["dispatched_at"],
+            + (f" · {c['carrier']}" if c["carrier"] else "") + (f" · {c['vehicle_no']}" if c["vehicle_no"] else "")
+            + (f" · expected {c['expected_at']:%d %b}" if c["expected_at"] else ""), sum(f(i["sent_kg"]) for i in items), c["dispatched_at"],
             items[0]["raw_variety"] if items else None, f"On the road {a:.0f} days" if a > 2 else None, "Weigh it in",
             {"weights": {str(i["intake_lot_id"]): f(i["sent_kg"]) for i in items},
              "places": {g["key"]: g["suggested"] for g in pg["groups"] if g["suggested"]}},

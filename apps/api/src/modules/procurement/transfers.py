@@ -89,7 +89,7 @@ async def ready_to_send(db: AsyncSession = Depends(get_db_session)):
     """Deliveries still at a collection point (not yet on a truck)."""
     rows = (await db.execute(text("""
         SELECT l.id, l.master_lot_code, l.intake_timestamp, l.raw_variety, l.net_weight_kg, l.assigned_grade,
-               l.moisture_pct, l.brix_reading, l.status, s.full_name, s.supplier_code
+               l.moisture_pct, l.brix_reading, l.status, s.full_name, s.supplier_code, l.delivery_mode, l.sacks
         FROM intake_lots l JOIN suppliers s ON s.id = l.supplier_id
         WHERE l.lot_state = 'AT_COLLECTION'
         ORDER BY l.intake_timestamp
@@ -173,9 +173,9 @@ async def dispatch(body: DispatchIn, db: AsyncSession = Depends(get_db_session))
 async def list_transfers(status: Optional[str] = Query(None, pattern="^(DISPATCHED|RECEIVED|CANCELLED)$"),
                          days: int = Query(60, ge=1, le=730), db: AsyncSession = Depends(get_db_session)):
     rows = (await db.execute(text("""
-        SELECT c.*, f.name AS from_name, t.name AS to_name, t.kind AS to_kind
+        SELECT c.*, COALESCE(f.name, 'Farmer, direct') AS from_name, t.name AS to_name, t.kind AS to_kind
         FROM consignments c
-        JOIN stock_locations f ON f.id = c.from_location_id
+        LEFT JOIN stock_locations f ON f.id = c.from_location_id
         JOIN stock_locations t ON t.id = c.to_location_id
         WHERE (CAST(:st AS text) IS NULL OR c.status = CAST(:st AS text))
           AND c.dispatched_at >= now() - make_interval(days => CAST(:days AS int))
@@ -212,6 +212,8 @@ async def list_transfers(status: Optional[str] = Query(None, pattern="^(DISPATCH
             "from_name": r["from_name"], "to_name": r["to_name"], "to_kind": r["to_kind"],
             "vehicle_no": r["vehicle_no"], "driver_name": r["driver_name"], "driver_phone": r["driver_phone"],
             "seal_no": r["seal_no"], "notes": r["notes"],
+            "kind": r.get("kind") or "TRUCK", "carrier": r.get("carrier"), "sacks": r.get("sacks"),
+            "expected_at": r["expected_at"].isoformat() if r.get("expected_at") else None,
             "dispatched_at": r["dispatched_at"].isoformat(),
             "received_at": r["received_at"].isoformat() if r["received_at"] else None,
             "received_by": r["received_by"], "receive_note": r["receive_note"],

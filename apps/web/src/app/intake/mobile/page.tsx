@@ -76,6 +76,12 @@ const VARIETIES = [
 ];
 
 const HOUR_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12];
+type DeliveryMode = 'OPERATOR_PICKUP' | 'FARMER_TO_POINT' | 'FARMER_TO_STORE';
+const DELIVERY_MODES: { value: DeliveryMode; label: string; hint: string }[] = [
+  { value: 'OPERATOR_PICKUP', label: 'Our operator collects', hint: 'we take the sacks to the collection point' },
+  { value: 'FARMER_TO_POINT', label: 'Farmer brings them', hint: 'to the collection point' },
+  { value: 'FARMER_TO_STORE', label: 'Farmer sends to the store', hint: 'by bus or jeep, straight to the Central store' },
+];
 const STEPS = ['Farmer', 'Weigh', 'Quality', 'Confirm'];
 
 const rs = (n: number) => `रु ${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -506,6 +512,13 @@ export default function FieldIntakePage() {
   const [advInput, setAdvInput] = useState('');
   const [signature, setSignature] = useState<string | null>(null);
   const [saved, setSaved] = useState<IntakeRecord | null>(null);
+  // how the sacks reach us (remembered per farmer, else last used on this tablet)
+  const [delivMode, setDelivMode] = useState<DeliveryMode>('FARMER_TO_POINT');
+  const [sacks, setSacks] = useState(1);
+  const [carrier, setCarrier] = useState('');
+  const [vehicleNo, setVehicleNo] = useState('');
+  const [driverPhone, setDriverPhone] = useState('');
+  const [arriveIn, setArriveIn] = useState(0); // days from today
 
   const net = Math.max(0, r(gross - tare, 3));
   const isRed = needsCherryQC(variety);
@@ -605,6 +618,16 @@ export default function FieldIntakePage() {
               moisture_readings: item.moistureReadings?.length ? item.moistureReadings : null,
               base_rate_npr: r(item.baseRatePerKg, 2),
               agreed_rate_npr: r(item.ratePerKg ?? item.baseRatePerKg, 2), // bargained at the field: this is what is paid
+              delivery: item.deliveryMode
+                ? {
+                    mode: item.deliveryMode,
+                    sacks: item.sacks ?? null,
+                    carrier: item.transport?.carrier ?? null,
+                    vehicle_no: item.transport?.vehicleNo ?? null,
+                    driver_phone: item.transport?.driverPhone ?? null,
+                    expected_at: item.transport?.expectedAt ?? null,
+                  }
+                : null,
               payment: item.paymentMethod
                 ? {
                     method: item.paymentMethod,
@@ -700,7 +723,18 @@ export default function FieldIntakePage() {
     setPayRef('');
     setAdvInput('');
     setRateHint(own ? `Last agreed with ${farmer?.full_name.split(' ')[0]}: रु ${own}/kg` : last ? `Last rate used: रु ${last}/kg` : null);
+    const dm = (farmer ? readCache<DeliveryMode | null>(`xcc_deliv_${farmer.id}`, null) : null) ?? readCache<DeliveryMode>('xcc_deliv_last', 'FARMER_TO_POINT');
+    setDelivMode(dm);
+    const tr = farmer ? readCache<{ carrier?: string; vehicleNo?: string; driverPhone?: string } | null>(`xcc_transport_${farmer.id}`, null) : null;
+    setCarrier(tr?.carrier ?? '');
+    setVehicleNo(tr?.vehicleNo ?? '');
+    setDriverPhone(tr?.driverPhone ?? '');
+    setArriveIn(0);
   }, [farmer, variety]);
+  // about 60 kg per sack until the operator changes it
+  useEffect(() => {
+    setSacks(Math.max(1, Math.ceil(net / 60)));
+  }, [net]);
 
   function resetForNext() {
     setStep(0);
@@ -750,10 +784,24 @@ export default function FieldIntakePage() {
       paymentRef: payRef.trim() || undefined,
       advanceDeduction: advDeduct,
       handOverRs: handOver,
+      deliveryMode: delivMode,
+      sacks,
+      transport:
+        delivMode === 'FARMER_TO_STORE'
+          ? {
+              carrier: carrier.trim() || undefined,
+              vehicleNo: vehicleNo.trim() || undefined,
+              driverPhone: driverPhone.trim() || undefined,
+              expectedAt: new Date(new Date(now).setHours(17, 0, 0, 0) + arriveIn * 86400_000).toISOString(),
+            }
+          : undefined,
       syncStatus: 'PENDING',
     };
     await saveOfflineIntake(rec);
     writeCache(farmerRateKey(farmer.id, variety), agreedRate);
+    writeCache(`xcc_deliv_${farmer.id}`, delivMode);
+    writeCache('xcc_deliv_last', delivMode);
+    if (delivMode === 'FARMER_TO_STORE') writeCache(`xcc_transport_${farmer.id}`, { carrier: carrier.trim(), vehicleNo: vehicleNo.trim(), driverPhone: driverPhone.trim() });
     writeCache(rateKey(variety), agreedRate);
     setSaved(rec);
     await loadRecords();
@@ -858,6 +906,16 @@ export default function FieldIntakePage() {
                   {(saved.advanceDeduction ?? 0) > 0 && (
                     <span className="block text-sm text-muted">{rs(saved.advanceDeduction!)} taken from the advance</span>
                   )}
+                </p>
+              )}
+              {saved.deliveryMode && (
+                <p className="mt-2 text-sm text-ink">
+                  {saved.sacks ?? 0} sacks ·{' '}
+                  {saved.deliveryMode === 'OPERATOR_PICKUP'
+                    ? 'our operator takes them to the collection point'
+                    : saved.deliveryMode === 'FARMER_TO_POINT'
+                      ? 'the farmer brings them to the collection point'
+                      : `the farmer sends them to the Central store${saved.transport?.carrier ? ` by ${saved.transport.carrier}` : ''}${saved.transport?.vehicleNo ? ` (${saved.transport.vehicleNo})` : ''}: write the lot code on each sack`}
                 </p>
               )}
               <p className="mt-2 text-sm text-ink/70">
@@ -1277,6 +1335,70 @@ export default function FieldIntakePage() {
               <div className="mt-4 flex items-baseline justify-between border-t border-gold/25 pt-4">
                 <span className="text-ink">Delivery value</span>
                 <span className="tabular font-display text-2xl text-ink">{rs(payout)}</span>
+              </div>
+
+              {/* How the sacks reach us */}
+              <div className="mt-4 rounded-2xl border border-gold/40 bg-white/70 p-4">
+                <div className="text-sm font-semibold text-ink">Getting the sacks to us</div>
+                <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                  {DELIVERY_MODES.map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      onClick={() => setDelivMode(m.value)}
+                      aria-pressed={delivMode === m.value}
+                      className={`min-h-14 rounded-xl border px-3 py-2 text-left text-sm ${
+                        delivMode === m.value ? 'border-gold bg-gold-soft font-semibold text-ink shadow-sm' : 'border-gold/25 bg-white/60 text-ink'
+                      }`}
+                    >
+                      <span className="block">{m.label}</span>
+                      <span className="block text-xs font-normal text-muted">{m.hint}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-3 flex items-center gap-3">
+                  <span className="text-sm text-muted">Sacks</span>
+                  <button type="button" onClick={() => setSacks(Math.max(0, sacks - 1))} className="h-11 w-11 rounded-xl border border-gold/30 bg-white text-xl">
+                    −
+                  </button>
+                  <span className="tabular w-10 text-center font-display text-2xl text-ink">{sacks}</span>
+                  <button type="button" onClick={() => setSacks(Math.min(1000, sacks + 1))} className="h-11 w-11 rounded-xl border border-gold/30 bg-white text-xl">
+                    +
+                  </button>
+                </div>
+                {delivMode === 'FARMER_TO_STORE' && (
+                  <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                    <label className="text-xs text-muted">
+                      Bus / jeep
+                      <input value={carrier} onChange={(e) => setCarrier(e.target.value.slice(0, 80))} placeholder="e.g. Sajha bus" className="mt-1 h-12 w-full rounded-xl border border-gold/25 bg-white px-3 text-base text-ink focus:border-gold focus:outline-none" />
+                    </label>
+                    <label className="text-xs text-muted">
+                      Vehicle no.
+                      <input value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value.slice(0, 32))} placeholder="Lu 1 Kha 2233" className="mt-1 h-12 w-full rounded-xl border border-gold/25 bg-white px-3 text-base text-ink focus:border-gold focus:outline-none" />
+                    </label>
+                    <label className="text-xs text-muted">
+                      Driver / conductor phone
+                      <input inputMode="tel" value={driverPhone} onChange={(e) => setDriverPhone(e.target.value.replace(/\D/g, '').slice(0, 10))} className="mt-1 h-12 w-full rounded-xl border border-gold/25 bg-white px-3 text-base text-ink focus:border-gold focus:outline-none" />
+                    </label>
+                    <div className="sm:col-span-3">
+                      <span className="text-xs text-muted">Reaches the Central store</span>
+                      <div className="mt-1 flex gap-2">
+                        {['Today', 'Tomorrow', 'In 2 days'].map((l, i) => (
+                          <button
+                            key={l}
+                            type="button"
+                            onClick={() => setArriveIn(i)}
+                            aria-pressed={arriveIn === i}
+                            className={`min-h-10 rounded-full border px-4 text-sm ${arriveIn === i ? 'border-gold bg-gold-soft font-semibold' : 'border-gold/25 bg-white/60'}`}
+                          >
+                            {l}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted sm:col-span-3">The store sees it on the Delivery schedule as on its way, and puts it in a store place when it arrives.</p>
+                  </div>
+                )}
               </div>
 
               {/* Payment: how this delivery is settled at the field */}

@@ -147,6 +147,7 @@ class ProcurementEngine:
             "moisture_readings": json.dumps([float(m) for m in readings]) if readings else None,
         })
         lot_id = result.scalar()
+        delivery = await self._delivery(req, lot_id, master_lot_code, net_kg, supp_row, now_utc)
         # a rate outside the price board is flagged for the admin; paying it later waits for approval
         await check_rate(self.db, lot_code=master_lot_code, product=req.raw_variety, rate=float(final_rate),
                          kg=float(net_kg), farmer=supp_row["full_name"], by=operator_username)
@@ -183,4 +184,35 @@ class ProcurementEngine:
             "status": status_tag,
             "qr_tag_content": f"https://ximalayacoffee.com/lot/{master_lot_code}",
             **settlement,
+            **delivery,
         }
+
+    async def _delivery(self, req, lot_id, lot_code, net_kg, supp_row, now_utc):
+        """Who brings the sacks: to the collection point (operator or farmer), or the farmer sends them straight
+        to the Central store by public vehicle; that becomes a delivery on its way, received like any truck."""
+        d = req.delivery
+        if d is None:
+            return {}
+        await self.db.execute(text("UPDATE intake_lots SET delivery_mode = :m, sacks = :s WHERE id = :id"),
+                              {"m": d.mode, "s": d.sacks, "id": lot_id})
+        if d.mode != "FARMER_TO_STORE":
+            return {"delivery_mode": d.mode}
+        from apps.api.src.modules.procurement.transfers import next_code
+        store = (await self.db.execute(text(
+            "SELECT id FROM stock_locations WHERE kind = 'STORE' AND active ORDER BY (name ILIKE 'Central store') DESC LIMIT 1"))).scalar()
+        if not store:
+            return {"delivery_mode": d.mode}
+        code = await next_code(self.db, "consignments", "CON")
+        cid = (await self.db.execute(text("""
+            INSERT INTO consignments (code, kind, from_location_id, to_location_id, vehicle_no, carrier, driver_phone,
+                                      driver_name, expected_at, sacks, notes, client_ref, dispatched_at)
+            VALUES (:code, 'DIRECT', NULL, :to, :v, :car, :ph, :farmer, :exp, :sacks, :note, :cref, :at) RETURNING id
+        """), {"code": code, "to": store, "v": d.vehicle_no, "car": d.carrier, "ph": d.driver_phone,
+               "farmer": supp_row["full_name"], "exp": d.expected_at, "sacks": d.sacks,
+               "note": f"Sent by the farmer from the field ({lot_code})", "cref": f"direct-{req.idempotency_key}", "at": now_utc})).scalar()
+        await self.db.execute(text("""
+            INSERT INTO consignment_items (consignment_id, intake_lot_id, sent_kg, keep_separate) VALUES (:c, :l, :kg, false)
+        """), {"c": cid, "l": lot_id, "kg": net_kg})
+        await self.db.execute(text("UPDATE intake_lots SET lot_state = 'IN_TRANSIT', current_location_id = NULL WHERE id = :id"),
+                              {"id": lot_id})
+        return {"delivery_mode": d.mode, "consignment_code": code}

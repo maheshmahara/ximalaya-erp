@@ -20,6 +20,11 @@ export interface IntakeRecord {
   paymentRef?: string;
   advanceDeduction?: number;
   handOverRs?: number;
+  // Who gets the sacks to us: our operator or the farmer to the collection point, or the farmer by public vehicle to the store
+  deliveryMode?: 'OPERATOR_PICKUP' | 'FARMER_TO_POINT' | 'FARMER_TO_STORE';
+  sacks?: number;
+  transport?: { carrier?: string; vehicleNo?: string; driverPhone?: string; expectedAt?: string };
+  consignmentCode?: string;
   // Filled in by the server after a successful upload
   lotCode?: string;
   serverGrade?: string;

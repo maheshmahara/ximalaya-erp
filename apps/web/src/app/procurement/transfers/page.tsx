@@ -24,6 +24,8 @@ interface ReadyLot {
   moisture_pct: number | null;
   full_name: string;
   supplier_code: string;
+  delivery_mode?: 'OPERATOR_PICKUP' | 'FARMER_TO_POINT' | 'FARMER_TO_STORE';
+  sacks?: number | null;
 }
 interface Item {
   lot_id: string;
@@ -70,6 +72,10 @@ interface Consignment {
   received_kg: number | null;
   loss_kg: number | null;
   items: Item[];
+  kind?: 'TRUCK' | 'DIRECT';
+  carrier?: string | null;
+  sacks?: number | null;
+  expected_at?: string | null;
 }
 interface Batch {
   id: string;
@@ -671,6 +677,12 @@ export default function TransfersPage() {
                             <div className="text-xs text-muted">
                               {r.full_name} · {r.supplier_code}
                             </div>
+                            {(r.delivery_mode || r.sacks) && (
+                              <div className="text-xs text-muted">
+                                {r.sacks ? `${r.sacks} sacks · ` : ''}
+                                {r.delivery_mode === 'OPERATOR_PICKUP' ? 'our operator brings them' : 'farmer brings them'}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2 pr-3">
                             <Product p={r.raw_variety} />
@@ -795,13 +807,22 @@ export default function TransfersPage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="font-semibold text-ink">
-                    {c.code} · {c.from_name} → {c.to_name}
+                    {c.code} · {c.kind === 'DIRECT' ? `${c.driver_name ?? 'Farmer'} (sent directly)` : c.from_name} → {c.to_name}
+                    {c.kind === 'DIRECT' && <span className="ml-2 rounded-full bg-gold-soft px-2 py-0.5 text-xs font-normal text-gold-deep">public vehicle</span>}
                   </div>
                   <div className="text-xs text-muted">
+                    {c.kind === 'DIRECT' && (
+                      <span className="block text-ink">
+                        {c.sacks ? `${c.sacks} sacks` : ''}
+                        {c.carrier ? ` · ${c.carrier}` : ''}
+                        {c.expected_at ? ` · expected ${new Date(c.expected_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}
+                        {' · ask for the lot code on the sacks'}
+                      </span>
+                    )}
                     Sent {when(c.dispatched_at)} ({ageH(c.dispatched_at)} h ago) · {plural(c.items.length, 'delivery', 'deliveries')}
                     {c.vehicle_no ? ` · ${c.vehicle_no}` : ''}
-                    {c.driver_name ? ` · ${c.driver_name}` : ''}
-                    {c.driver_phone ? ` ${c.driver_phone}` : ''}
+                    {c.driver_name && c.kind !== 'DIRECT' ? ` · ${c.driver_name}` : ''}
+                    {c.driver_phone ? ` · ${c.driver_phone}` : ''}
                     {c.seal_no ? ` · seal ${c.seal_no}` : ''}
                   </div>
                 </div>
@@ -819,7 +840,7 @@ export default function TransfersPage() {
                 <>
                   <ReceivePanel c={c} onDone={done} />
                   <button type="button" onClick={() => cancel(c)} className="mt-3 text-xs text-muted underline">
-                    Cancel this dispatch (the truck did not leave)
+                    {c.kind === 'DIRECT' ? 'Cancel (the farmer did not send it): it goes back to the collection list' : 'Cancel this dispatch (the truck did not leave)'}
                   </button>
                 </>
               )}

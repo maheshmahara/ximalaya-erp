@@ -49,6 +49,17 @@ class IntakePayment(BaseModel):
     advance_deduction_npr: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
 
 
+class IntakeDelivery(BaseModel):
+    # Who gets the sacks to us after a field intake
+    mode: str = Field(..., pattern="^(OPERATOR_PICKUP|FARMER_TO_POINT|FARMER_TO_STORE)$")
+    sacks: Optional[int] = Field(default=None, ge=0, le=1000)
+    # only for FARMER_TO_STORE (public vehicle to the Central store)
+    vehicle_no: Optional[str] = Field(default=None, max_length=32)
+    carrier: Optional[str] = Field(default=None, max_length=80)      # e.g. "Sajha bus", "Gulmi–Butwal jeep"
+    driver_phone: Optional[str] = Field(default=None, max_length=16)
+    expected_at: Optional[datetime] = None
+
+
 class IntakeCreateRequest(BaseModel):
     idempotency_key: str = Field(..., min_length=8, max_length=64)
     supplier_id: UUID
@@ -68,6 +79,7 @@ class IntakeCreateRequest(BaseModel):
     # M1 meter moisture readings (%), required for dry cherry, parchment and green bean
     moisture_readings: Optional[List[Decimal]] = Field(default=None, max_length=20)
     payment: Optional[IntakePayment] = None
+    delivery: Optional[IntakeDelivery] = None
 
 class IntakeRecordResponse(BaseModel):
     id: UUID

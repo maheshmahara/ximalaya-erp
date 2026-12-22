@@ -8,6 +8,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import 'leaflet/dist/leaflet.css';
+import MapSearch, { type Found } from '@/components/map/MapSearch';
+import { useMapFullscreen } from '@/components/map/useMapFullscreen';
 
 export interface MapPlot {
   id: string;
@@ -47,6 +49,19 @@ export default function FarmMapView({
   const [baseName, setBaseName] = useState<'sat' | 'map'>('sat');
   const live = useRef({ onSelect });
   live.current = { onSelect };
+  const wrap = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  useMapFullscreen(full, setFull, wrap);
+  const foundMk = useRef<import('leaflet').CircleMarker | null>(null);
+  function goTo(f: Found) {
+    const s = st.current;
+    if (!s) return;
+    foundMk.current?.remove();
+    foundMk.current = s.L.circleMarker([f.lat, f.lng], { radius: 9, color: '#257de0', weight: 3, fillColor: '#fff', fillOpacity: 0.9 })
+      .bindTooltip(f.label, { permanent: true, direction: 'top', offset: [0, -10] })
+      .addTo(s.map);
+    s.map.setView([f.lat, f.lng], f.sub === 'coordinates' ? 17 : 14);
+  }
 
   useEffect(() => {
     let gone = false;
@@ -188,8 +203,19 @@ export default function FarmMapView({
   }, [farmers, colorOf, selectedId, dimIds, ready]);
 
   return (
-    <div className={`relative w-full overflow-hidden rounded-2xl bg-[#2c2a27] ${height}`}>
+    <div ref={wrap} className={full ? 'fixed inset-0 z-[1000] isolate overflow-hidden bg-[#2c2a27]' : `relative isolate w-full overflow-hidden rounded-2xl bg-[#2c2a27] ${height}`}>
       <div ref={box} className="absolute inset-0" />
+      <div className={`absolute left-14 top-3 z-[600] ${full ? 'right-56' : 'right-48'} max-w-md`}>
+        <MapSearch onPick={goTo} dark />
+      </div>
+      <button
+        type="button"
+        onClick={() => setFull(!full)}
+        aria-label={full ? 'Leave full screen' : 'Show the map full screen'}
+        className="absolute right-3 top-12 z-[500] rounded-lg border border-white/30 bg-[#1e1d21]/80 px-3 py-1.5 text-xs text-night-text backdrop-blur"
+      >
+        {full ? '✕ Close full screen' : '⤢ Full screen'}
+      </button>
       <div className="absolute right-3 top-3 z-[500] flex overflow-hidden rounded-lg border border-white/30 bg-[#1e1d21]/80 text-xs backdrop-blur">
         {(
           [

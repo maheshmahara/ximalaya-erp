@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import 'leaflet/dist/leaflet.css';
+import MapSearch, { type Found } from '@/components/map/MapSearch';
+import { useMapFullscreen } from '@/components/map/useMapFullscreen';
 
 export interface PlotLocation {
   lat: number;
@@ -55,6 +57,10 @@ export default function PlotLocationPicker({
   const [drawing, setDrawing] = useState(false);
   const [tick, setTick] = useState(0); // bumps once the Leaflet map exists
   const [tilesFailed, setTilesFailed] = useState(false);
+  const [full, setFull] = useState(false); // map fills the whole screen
+  const [found, setFound] = useState<Found | null>(null); // last place found by search
+  const foundRef = useRef<any>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const roRef = useRef<ResizeObserver | null>(null);
 
   const boxRef = useRef<HTMLDivElement>(null);
@@ -250,6 +256,28 @@ export default function PlotLocationPicker({
     );
   }, [boundary, tick]);
 
+  // 6. Full screen: Esc closes it, the page behind does not scroll
+  useMapFullscreen(full, setFull, wrapRef);
+
+  // 7. Search result: fly there and mark it (the pin moves only when asked)
+  useEffect(() => {
+    const L = L_.current;
+    const map = mapRef.current;
+    if (!L || !map) return;
+    if (foundRef.current) map.removeLayer(foundRef.current);
+    foundRef.current = null;
+    if (!found) return;
+    foundRef.current = L.circleMarker([found.lat, found.lng], { radius: 9, color: '#257de0', weight: 3, fillColor: '#ffffff', fillOpacity: 0.9 })
+      .bindTooltip(found.label, { permanent: true, direction: 'top', offset: [0, -10] })
+      .addTo(map);
+    map.setView([found.lat, found.lng], found.sub === 'coordinates' ? 18 : 16);
+  }, [found, tick]);
+
+  function pick(f: Found) {
+    setShowMap(true);
+    setFound(f);
+  }
+
   // 5. Draw-mode cursor
   useEffect(() => {
     const el = mapRef.current?.getContainer();
@@ -265,6 +293,30 @@ export default function PlotLocationPicker({
   );
 
   const ha = boundaryHectares(boundary);
+  function FoundBar({ dark = false }: { dark?: boolean }) {
+    if (!found) return null;
+    return (
+      <div className={`flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-sm ${dark ? 'bg-[#1e1d21]/85 text-white' : 'bg-cream text-ink'}`}>
+        <span className="min-w-0 flex-1 truncate">
+          Found <b>{found.label}</b>
+          {found.sub && found.sub !== 'coordinates' ? <span className={dark ? 'text-white/60' : 'text-muted'}> · {found.sub}</span> : null}
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            onChange({ lat: round6(found.lat), lng: round6(found.lng), accuracyM: null, altitudeM: value?.altitudeM ?? null });
+            setFound(null);
+          }}
+          className="min-h-9 rounded-lg bg-[#d49c3d] px-3 text-xs font-semibold text-[#1e1d21]"
+        >
+          Put the plot pin here
+        </button>
+        <button type="button" onClick={() => setFound(null)} className={`min-h-9 rounded-lg px-2 text-xs ${dark ? 'text-white/70' : 'text-muted'}`}>
+          ✕
+        </button>
+      </div>
+    );
+  }
   const chip = (on: boolean) =>
     `min-h-10 rounded-lg border px-3 text-sm disabled:opacity-50 ${on ? 'border-roast bg-roast-soft font-semibold text-roast' : 'border-line bg-paper text-ink'}`;
 
@@ -314,14 +366,78 @@ export default function PlotLocationPicker({
             <button type="button" onClick={() => setDrawing(!drawing)} className={chip(drawing)}>
               {drawing ? 'Done drawing' : boundary.length ? 'Edit boundary' : 'Draw boundary'}
             </button>
+            <button type="button" onClick={() => setFull(true)} className={chip(false)} aria-label="Show the map full screen">
+              ⤢ Full screen
+            </button>
           </div>
+          <MapSearch onPick={pick} />
+          {found && <FoundBar />}
 
           {/* Leaflet adds its own classes to the box it lives in, so React must never rewrite that
               box's className: the changing size/border classes sit on this outer wrapper instead. */}
           <div
-            className={`isolate w-full overflow-hidden rounded-xl border ${drawing ? 'h-80 border-roast' : 'h-56 border-line'}`}
+            ref={wrapRef}
+            className={
+              full
+                ? 'fixed inset-0 z-[1000] isolate overflow-hidden bg-[#1e1d21] [&_.leaflet-top]:mt-16'
+                : `relative isolate w-full overflow-hidden rounded-xl border ${drawing ? 'h-80 border-roast' : 'h-56 border-line'}`
+            }
           >
             <div ref={boxRef} className="h-full w-full" />
+            {full ? (
+              <>
+                {/* top bar over the map */}
+                <div className="absolute inset-x-0 top-0 z-[1100] flex flex-wrap items-start gap-2 bg-gradient-to-b from-black/60 to-transparent p-3 pb-6">
+                  <MapSearch onPick={pick} dark className="min-w-[220px] flex-1" />
+                  <div className="flex overflow-hidden rounded-xl border border-white/30">
+                    {(['map', 'sat'] as const).map((k) => (
+                      <button key={k} type="button" onClick={() => setLayer(k)} className={`h-11 px-3 text-sm ${layer === k ? 'bg-[#efc45f] text-[#1e1d21]' : 'bg-[#1e1d21]/80 text-white'}`}>
+                        {k === 'map' ? 'Map' : 'Satellite'}
+                      </button>
+                    ))}
+                  </div>
+                  <button type="button" onClick={() => setDrawing(!drawing)} className={`h-11 rounded-xl border px-3 text-sm ${drawing ? 'border-[#efc45f] bg-[#efc45f] text-[#1e1d21]' : 'border-white/30 bg-[#1e1d21]/80 text-white'}`}>
+                    {drawing ? 'Done drawing' : boundary.length ? 'Edit boundary' : 'Draw boundary'}
+                  </button>
+                  <button type="button" onClick={() => setFull(false)} className="h-11 rounded-xl bg-white px-4 text-sm font-semibold text-[#1e1d21]" aria-label="Leave full screen">
+                    ✕ Close
+                  </button>
+                </div>
+                {/* bottom bar: what is set, and the drawing tools */}
+                <div className="absolute inset-x-0 bottom-0 z-[1100] space-y-2 bg-gradient-to-t from-black/70 to-transparent p-3 pt-8 text-white">
+                  {found && <FoundBar dark />}
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={drawing ? addGpsCorner : locate} disabled={locating} className="h-11 rounded-xl bg-[#d49c3d] px-4 text-sm font-semibold text-[#1e1d21] disabled:opacity-60">
+                      {locating ? 'GPS…' : drawing ? 'Add my GPS spot' : 'Use my current location'}
+                    </button>
+                    {drawing && (
+                      <>
+                        <button type="button" onClick={() => onBoundaryChange(boundary.slice(0, -1))} disabled={!boundary.length} className="h-11 rounded-xl border border-white/30 bg-[#1e1d21]/80 px-3 text-sm disabled:opacity-40">
+                          Undo corner
+                        </button>
+                        <button type="button" onClick={() => onBoundaryChange([])} disabled={!boundary.length} className="h-11 rounded-xl border border-white/30 bg-[#1e1d21]/80 px-3 text-sm disabled:opacity-40">
+                          Clear
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <p className="tabular text-xs text-white/85">
+                    {drawing ? 'Tap each corner of the plot, in order around the edge. ' : 'Tap the map or drag the pin to set the plot. '}
+                    {value ? `Pin ${value.lat.toFixed(5)}, ${value.lng.toFixed(5)}. ` : 'No pin yet. '}
+                    {boundary.length >= 3 ? `Boundary ${boundary.length} corners · ${ha.toFixed(4)} ha.` : boundary.length ? `${boundary.length} corner(s), at least 3 needed.` : ''}
+                  </p>
+                </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setFull(true)}
+                aria-label="Show the map full screen"
+                className="absolute right-2 top-2 z-[1000] grid h-9 w-9 place-items-center rounded-lg border border-white/40 bg-[#1e1d21]/75 text-lg text-white"
+              >
+                ⤢
+              </button>
+            )}
           </div>
 
           {tilesFailed && layer === 'sat' && (

@@ -159,10 +159,27 @@ function Stepper({
   decimals: number;
 }) {
   const set = (v: number) => onChange(r(Math.max(min, v), decimals));
+  // what is typed is kept as text, so "12." or "0.05" can be typed on the way to 12.5 / 0.055
+  const [text, setText] = useState(value ? String(value) : '');
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setText(value ? String(value) : '');
+  }, [value]);
+  const typed = (raw: string) => {
+    let t = raw.replace(',', '.').replace(/[^0-9.]/g, '');
+    const dot = t.indexOf('.');
+    if (dot >= 0) t = t.slice(0, dot + 1) + t.slice(dot + 1).replace(/\./g, '').slice(0, decimals);
+    setText(t);
+    const v = parseFloat(t);
+    onChange(Number.isFinite(v) ? r(Math.max(min, v), decimals) : 0);
+  };
   return (
-    <div className="glass rounded-2xl p-4">
-      <div className="text-sm text-muted">{label}</div>
-      <div className="mt-2 flex items-center gap-3">
+    <div className="glass rounded-2xl p-3 sm:p-4">
+      <div className="flex items-baseline justify-between text-sm text-muted">
+        <span>{label}</span>
+        <span className="text-xs">{unit}</span>
+      </div>
+      <div className="mt-2 grid grid-cols-[3rem_minmax(0,1fr)_3rem] items-center gap-2">
         <button
           type="button"
           aria-label={`Less ${label}`}
@@ -173,9 +190,20 @@ function Stepper({
         </button>
         <input
           inputMode="decimal"
-          value={value}
-          onChange={(e) => set(parseFloat(e.target.value) || 0)}
-          className="tabular h-12 w-full min-w-0 rounded-xl border border-white/80 bg-white/70 text-center font-display text-2xl text-ink focus:border-gold focus:outline-none"
+          enterKeyHint="done"
+          placeholder="0"
+          value={text}
+          onFocus={(e) => {
+            focused.current = true;
+            e.target.select();
+          }}
+          onBlur={() => {
+            focused.current = false;
+            setText(value ? String(value) : '');
+          }}
+          onChange={(e) => typed(e.target.value)}
+          aria-label={`${label} in ${unit}`}
+          className="tabular h-12 w-full min-w-0 rounded-xl border border-white/80 bg-white/70 px-2 text-center font-display text-2xl text-ink placeholder:text-ink/25 focus:border-gold focus:outline-none"
         />
         <button
           type="button"
@@ -185,7 +213,6 @@ function Stepper({
         >
           +
         </button>
-        <span className="w-8 text-sm text-muted">{unit}</span>
       </div>
     </div>
   );
@@ -1104,36 +1131,51 @@ export default function FieldIntakePage() {
         {/* Step 2: weigh */}
         {!saved && step === 1 && (
           <div className="space-y-4">
-            <div className="glass-night rounded-3xl p-5 text-center">
-              <div className="text-sm text-night-muted">
-                {scale.isConnected ? (scale.isStable ? 'Scale reading · stable' : 'Scale reading · settling…') : 'Scale not connected'}
-              </div>
-              <div className="tabular mt-2 font-display text-6xl sm:text-7xl">
-                <span className="gold-text">
-                  {scale.isConnected && scale.liveWeight !== null ? scale.liveWeight.toFixed(1) : '—'}
+            {/* scale: a slim bar; the big reading shows only while a scale is connected */}
+            <div className="glass-night rounded-2xl px-4 py-3">
+              <div className="flex items-center gap-3">
+                <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${scale.isConnected ? (scale.isStable ? 'bg-leaf' : 'bg-honey') : 'bg-night-muted/50'}`} />
+                <span className="min-w-0 flex-1 truncate text-sm text-night-text">
+                  {scale.isConnected ? (scale.isStable ? 'Scale · stable' : 'Scale · settling…') : (
+                    <>
+                      No scale<span className="hidden sm:inline">: type the weights below</span>
+                    </>
+                  )}
                 </span>
-                <span className="ml-2 text-2xl text-night-muted">kg</span>
+                {scale.isConnected ? (
+                  <span className="tabular font-display text-3xl">
+                    <span className="gold-text">{scale.liveWeight !== null ? scale.liveWeight.toFixed(2) : '—'}</span>
+                    <span className="ml-1 text-base text-night-muted">kg</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={scale.connect}
+                    className="min-h-10 shrink-0 rounded-xl border border-gold/50 px-3 text-sm font-semibold text-gold-bright active:bg-white/10"
+                  >
+                    Connect scale
+                  </button>
+                )}
               </div>
-              {scale.isConnected ? (
-                <div className="mt-4 grid grid-cols-2 gap-2">
-                  <BigButton
+              {scale.isConnected && (
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
                     disabled={scale.liveWeight === null}
                     onClick={() => scale.liveWeight !== null && setGross(r(scale.liveWeight, 3))}
+                    className="gold-fill min-h-11 rounded-xl text-sm font-semibold disabled:opacity-40"
                   >
-                    Capture full crate
-                  </BigButton>
-                  <BigButton
-                    tone="night"
+                    {isRed ? 'Use as full crate' : 'Use as full bags'}
+                  </button>
+                  <button
+                    type="button"
                     disabled={scale.liveWeight === null}
                     onClick={() => scale.liveWeight !== null && setTare(r(scale.liveWeight, 3))}
+                    className="min-h-11 rounded-xl border border-white/25 text-sm text-night-text disabled:opacity-40"
                   >
-                    Capture empty crate
-                  </BigButton>
+                    {isRed ? 'Use as empty crate' : 'Use as empty bags'}
+                  </button>
                 </div>
-              ) : (
-                <BigButton tone="night" className="mt-4 w-full" onClick={scale.connect}>
-                  Connect scale (Chrome or Edge)
-                </BigButton>
               )}
             </div>
 
@@ -1144,7 +1186,7 @@ export default function FieldIntakePage() {
 
             <div className="glass-night flex items-baseline justify-between rounded-2xl px-5 py-4">
               <span className="text-night-text">Net {productLabel.toLowerCase()}</span>
-              <span className="tabular gold-text font-display text-3xl">{net.toFixed(1)} kg</span>
+              <span className="tabular gold-text font-display text-3xl">{net.toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 3 })} kg</span>
             </div>
             {gross > 0 && tare >= gross && (
               <p className="text-sm text-cherry">The empty crate weighs as much as the full one. Check the readings.</p>

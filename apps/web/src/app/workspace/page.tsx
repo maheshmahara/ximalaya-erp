@@ -8,7 +8,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-type Stage = 'intake' | 'transit' | 'raw' | 'wet' | 'dry' | 'green' | 'rest' | 'cupping' | 'ready' | 'packed';
+type Stage = 'intake' | 'transit' | 'store' | 'raw' | 'wet' | 'dry' | 'green' | 'rest' | 'cupping' | 'ready' | 'packed';
 interface Task {
   id: string;
   type: 'dispatch' | 'receive' | 'put_away' | 'mill_start' | 'process' | 'check' | 'finish' | 'roast' | 'sample' | 'final' | 'pack' | 'wait' | 'rejected';
@@ -96,7 +96,7 @@ const GRINDS: [string, string][] = [
   ['ESPRESSO', 'Espresso'],
   ['FRENCH_PRESS', 'French press'],
 ];
-const STEP_NO: Record<Stage, string> = { intake: '01', transit: '02', raw: '03', wet: '04', dry: '05', green: '06', rest: '07', cupping: '08', ready: '09', packed: '10' };
+const STEP_NO: Record<Stage, string> = { intake: '01', transit: '02', store: '03', raw: '04', wet: '05', dry: '06', green: '07', rest: '08', cupping: '09', ready: '10', packed: '11' };
 
 const r1 = (n: number, d = 1) => Math.round(n * 10 ** d) / 10 ** d;
 const kg = (n: number | null | undefined, d = 1) => (n == null ? '–' : `${n.toLocaleString('en-IN', { maximumFractionDigits: d })} kg`);
@@ -904,7 +904,7 @@ function Card({ t, w, open, onToggle, done, highlight }: { t: Task; w: Work; ope
 
 /* ------------------------------------------------------------------ focus: one job, with where it sits on the road */
 
-const ORDER: Stage[] = ['intake', 'transit', 'raw', 'wet', 'dry', 'green', 'rest', 'cupping', 'ready', 'packed'];
+const ORDER: Stage[] = ['intake', 'transit', 'store', 'raw', 'wet', 'dry', 'green', 'rest', 'cupping', 'ready', 'packed'];
 
 function FocusBar({ t, w, onBack, onNext, nextTitle }: { t: Task; w: Work; onBack: () => void; onNext: (() => void) | null; nextTitle?: string }) {
   const at = ORDER.indexOf(t.stage);

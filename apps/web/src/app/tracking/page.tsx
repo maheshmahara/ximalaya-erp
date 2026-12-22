@@ -8,7 +8,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
-type StageKey = 'intake' | 'transit' | 'raw' | 'wet' | 'dry' | 'green' | 'rest' | 'cupping' | 'ready' | 'packed';
+type StageKey = 'intake' | 'transit' | 'store' | 'raw' | 'wet' | 'dry' | 'green' | 'rest' | 'cupping' | 'ready' | 'packed';
 interface Item {
   code: string;
   title: string;
@@ -101,14 +101,15 @@ const PNAME: Record<string, string> = {
 const STATION: Record<StageKey, { img?: string; icon?: ReactNode; step: string }> = {
   intake: { img: IMG.RED_CHERRY, step: '01' },
   transit: { icon: <Truck />, step: '02' },
-  raw: { img: IMG.PARCHMENT, step: '03' },
-  wet: { img: IMG.DRY_CHERRY, step: '04' },
-  dry: { icon: <Mill />, step: '05' },
-  green: { img: IMG.GREEN_BEANS, step: '06' },
-  rest: { img: IMG.ROASTED_BEANS, step: '07' },
-  cupping: { icon: <Cup />, step: '08' },
-  ready: { icon: <Check />, step: '09' },
-  packed: { icon: <Bag />, step: '10' },
+  store: { icon: <Shelf />, step: '03' },
+  raw: { img: IMG.PARCHMENT, step: '04' },
+  wet: { img: IMG.DRY_CHERRY, step: '05' },
+  dry: { icon: <Mill />, step: '06' },
+  green: { img: IMG.GREEN_BEANS, step: '07' },
+  rest: { img: IMG.ROASTED_BEANS, step: '08' },
+  cupping: { icon: <Cup />, step: '09' },
+  ready: { icon: <Check />, step: '10' },
+  packed: { icon: <Bag />, step: '11' },
 };
 const PAGE: Record<string, string> = {
   '/intake': 'Intake dashboard',
@@ -132,6 +133,7 @@ const KIND: Record<string, string> = {
 const STAGE_TITLE: Record<string, string> = {
   intake: 'Bought at the field',
   transit: 'Transport',
+  store: 'Put in a store place',
   raw: 'Received at the store',
   wet: 'Wet processing',
   dry: 'Dry milling',
@@ -142,6 +144,15 @@ const STAGE_TITLE: Record<string, string> = {
   ready: 'Ready to pack',
   packed: 'Packed',
 };
+
+function Shelf() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 3v18M21 3v18M3 9h18M3 15h18" />
+      <path d="M6 9V6h4v3M13 15v-3h5v3" />
+    </svg>
+  );
+}
 
 function Truck() {
   return (
@@ -241,8 +252,8 @@ function StationCard({ s, active, onClick }: { s: Stage; active: boolean; onClic
 
 /** Desktop: a road in two rows (left→right, then back right→left). Phone: one column. */
 function Roadmap({ stages, active, onPick }: { stages: Stage[]; active: StageKey | null; onPick: (k: StageKey) => void }) {
-  const top = stages.slice(0, 5);
-  const bottom = stages.slice(5, 10).reverse();
+  const top = stages.slice(0, 6);
+  const bottom = stages.slice(6, 11).reverse();
   return (
     <>
       <div className="relative hidden lg:block">
@@ -257,11 +268,11 @@ function Roadmap({ stages, active, onPick }: { stages: Stage[]; active: StageKey
               <stop offset="1" stopColor="#6b3e1e" />
             </linearGradient>
           </defs>
-          <path d="M100 52 H900 C985 52 985 252 900 252 H100" fill="none" stroke="#e7e2d9" strokeWidth={22} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-          <path d="M100 52 H900 C985 52 985 252 900 252" fill="none" stroke="url(#roadTop)" strokeWidth={4} strokeDasharray="10 8" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          <path d="M83 52 H917 C990 52 990 252 900 252 H100" fill="none" stroke="#e7e2d9" strokeWidth={22} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          <path d="M83 52 H917 C990 52 990 252 900 252" fill="none" stroke="url(#roadTop)" strokeWidth={4} strokeDasharray="10 8" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           <path d="M900 252 H100" fill="none" stroke="url(#roadBottom)" strokeWidth={4} strokeDasharray="10 8" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         </svg>
-        <div className="relative grid grid-cols-5 gap-2">
+        <div className="relative grid grid-cols-6 gap-2">
           {top.map((s) => (
             <StationCard key={s.key} s={s} active={active === s.key} onClick={() => onPick(s.key)} />
           ))}

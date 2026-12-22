@@ -24,6 +24,7 @@ ITEM_LIMIT = 300
 STAGES = [
     ("intake", "Field intake", "Bought from farmers, still at the collection point", "/procurement/transfers"),
     ("transit", "On the road", "Sent from a collection point, not yet received", "/procurement/transfers"),
+    ("store", "Place in store", "Received, waiting to be put in a store place (nothing moves on before that)", "/store"),
     ("raw", "Waiting to process", "Cherry and parchment at the mill or store", "/milling"),
     ("wet", "Wet processing & drying", "Pulping, fermenting and drying cherry", "/milling"),
     ("dry", "Dry milling", "Moisture check, hulling, screen grading", "/milling"),
@@ -130,6 +131,11 @@ async def overview(db: AsyncSession = Depends(get_db_session)):
             elif b["product"] == "PARCHMENT" and moist is not None and moist > 12.5:
                 att = f"Moisture {moist} %: dry before storing long"
             label = {"RED_CHERRY": "Red cherry", "DRY_CHERRY": "Dry cherry", "PARCHMENT": "Parchment"}[b["product"]]
+            if b["loose"]:
+                out["store"].append(item(b["code"], f"{label}{' · micro-lot' if b['kind'] == 'MICRO' else ''}", f"{b['loc']} · not in a store place yet",
+                                         b["kg"], b["t"], b["product"], att or "Put it in a store place before it can be processed",
+                                         {"moisture": moist}))
+                continue
             out["raw"].append(item(b["code"], f"{label}{' · micro-lot' if b['kind'] == 'MICRO' else ''}", where, b["kg"], b["t"],
                                    b["product"], att, {"moisture": moist}))
         elif b["product"] == "GREEN_BEANS":
@@ -640,7 +646,7 @@ async def work(db: AsyncSession = Depends(get_db_session)):
             f"receive:{c['code']}", "receive", "transit", [c["code"]], f"Receive {c['code']}", f"{c['frm']} → {c['dest']}"
             + (f" · {c['carrier']}" if c["carrier"] else "") + (f" · {c['vehicle_no']}" if c["vehicle_no"] else "")
             + (f" · expected {c['expected_at']:%d %b}" if c["expected_at"] else ""), sum(f(i["sent_kg"]) for i in items), c["dispatched_at"],
-            items[0]["raw_variety"] if items else None, f"On the road {a:.0f} days" if a > 2 else None, "Weigh it in",
+            items[0]["raw_variety"] if items else None, f"On the road {a:.0f} days" if a > 2 else None, "Weigh in and place",
             {"weights": {str(i["intake_lot_id"]): f(i["sent_kg"]) for i in items},
              "places": {g["key"]: g["suggested"] for g in pg["groups"] if g["suggested"]}},
             {"id": str(c["id"]), "needs_place": pg["needs_place"], "groups": pg["groups"], "items": [{"lot_id": str(i["intake_lot_id"]), "code": i["master_lot_code"], "product": i["raw_variety"],
@@ -657,7 +663,7 @@ async def work(db: AsyncSession = Depends(get_db_session)):
         ORDER BY b.created_at
     """)).mappings().all()
     unplaced = {b["code"] for b in loose}
-    stage_of = {"RED_CHERRY": "raw", "DRY_CHERRY": "raw", "PARCHMENT": "raw", "GREEN_BEANS": "green", "ROASTED_BEANS": "rest"}
+    stage_of = {"RED_CHERRY": "store", "DRY_CHERRY": "store", "PARCHMENT": "store", "GREEN_BEANS": "green", "ROASTED_BEANS": "rest"}
     for b in loose:
         opts = await suggest_places(db, b["location_id"], f(b["kg"]) or 0)
         best = next((o for o in opts if o["fits"]), opts[0] if opts else None)

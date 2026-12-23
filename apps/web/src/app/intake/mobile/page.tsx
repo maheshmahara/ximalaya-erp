@@ -549,6 +549,11 @@ export default function FieldIntakePage() {
   const [vehicleNo, setVehicleNo] = useState('');
   const [driverPhone, setDriverPhone] = useState('');
   const [arriveIn, setArriveIn] = useState(0); // days from today
+  // inside the Workspace (an embedded panel): 'point' = at a collection point, 'store' = farmer at the store desk
+  const [embed, setEmbed] = useState<null | 'point' | 'store'>(null);
+  useEffect(() => {
+    if (window.location.pathname.startsWith('/intake/embed')) setEmbed(new URLSearchParams(window.location.search).get('mode') === 'store' ? 'store' : 'point');
+  }, []);
 
   const net = Math.max(0, r(gross - tare, 3));
   const isRed = needsCherryQC(variety);
@@ -677,6 +682,13 @@ export default function FieldIntakePage() {
             grade: d.assigned_grade,
             payoutRs: Number(d.total_payout_npr),
           });
+          // tell the Workspace around us, so it can open the next step (weigh in and put in a box)
+          if (window.parent !== window) {
+            window.parent.postMessage(
+              { type: 'xi:intake-saved', lot: d.master_lot_code, consignment: d.consignment_code ?? null, mode: item.deliveryMode ?? null },
+              window.location.origin,
+            );
+          }
         } else if (res.status >= 500) {
           break; // server trouble: retry later
         } else {
@@ -754,13 +766,18 @@ export default function FieldIntakePage() {
     setAdvInput('');
     setRateHint(own ? `Last agreed with ${farmer?.full_name.split(' ')[0]}: रु ${own}/kg` : last ? `Last rate used: रु ${last}/kg` : null);
     const dm = (farmer ? readCache<DeliveryMode | null>(`xcc_deliv_${farmer.id}`, null) : null) ?? readCache<DeliveryMode>('xcc_deliv_last', 'FARMER_TO_POINT');
-    setDelivMode(dm);
+    setDelivMode(embed === 'store' ? 'FARMER_TO_STORE' : dm);
     const tr = farmer ? readCache<{ carrier?: string; vehicleNo?: string; driverPhone?: string } | null>(`xcc_transport_${farmer.id}`, null) : null;
     setCarrier(tr?.carrier ?? '');
     setVehicleNo(tr?.vehicleNo ?? '');
     setDriverPhone(tr?.driverPhone ?? '');
     setArriveIn(0);
-  }, [farmer, variety]);
+    if (embed === 'store') {
+      setCarrier('Store desk');
+      setVehicleNo('');
+      setDriverPhone('');
+    }
+  }, [farmer, variety, embed]);
   // about 60 kg per sack until the operator changes it
   useEffect(() => {
     setSacks(Math.max(1, Math.ceil(net / 60)));
@@ -891,7 +908,7 @@ export default function FieldIntakePage() {
       </div>
 
       <div className="relative mt-6">
-        <div className="text-[11px] uppercase tracking-[0.22em] text-night-muted">Ximalaya · Collection point</div>
+        <div className="text-[11px] uppercase tracking-[0.22em] text-night-muted">Ximalaya · {embed === 'store' ? 'Store desk' : 'Collection point'}</div>
         <h1 className="gold-text mt-1 font-display text-4xl">Field intake</h1>
         <p className="mt-1 text-sm text-night-text">{productLabel}</p>
       </div>
@@ -1399,7 +1416,12 @@ export default function FieldIntakePage() {
                     schedule as on its way, and puts it in a store place when it arrives.
                   </Hint>
                 </div>
-                <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                {embed === 'store' && (
+                  <p className="mt-2 rounded-xl bg-gold-soft px-3 py-2 text-sm text-ink">
+                    The farmer is here at the store desk. After saving, weigh it in and put it in a box: the Workspace opens that step next.
+                  </p>
+                )}
+                <div className={`mt-2 grid gap-2 sm:grid-cols-3 ${embed === 'store' ? 'hidden' : ''}`}>
                   {DELIVERY_MODES.map((m) => (
                     <button
                       key={m.value}
@@ -1425,7 +1447,7 @@ export default function FieldIntakePage() {
                     +
                   </button>
                 </div>
-                {delivMode === 'FARMER_TO_STORE' && (
+                {delivMode === 'FARMER_TO_STORE' && embed !== 'store' && (
                   <div className="mt-3 grid gap-2 sm:grid-cols-3">
                     <label className="text-xs text-muted">
                       Bus / jeep

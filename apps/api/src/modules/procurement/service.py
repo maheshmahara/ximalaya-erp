@@ -209,7 +209,7 @@ class ProcurementEngine:
             VALUES (:code, 'DIRECT', NULL, :to, :v, :car, :ph, :farmer, :exp, :sacks, :note, :cref, :at) RETURNING id
         """), {"code": code, "to": store, "v": d.vehicle_no, "car": d.carrier, "ph": d.driver_phone,
                "farmer": supp_row["full_name"], "exp": d.expected_at, "sacks": d.sacks,
-               "note": f"Sent by the farmer from the field ({lot_code})", "cref": f"direct-{req.idempotency_key}", "at": now_utc})).scalar()
+               "note": (f"Brought to the store desk by the farmer ({lot_code})" if (d.carrier or "").lower().startswith("store desk") else f"Sent by the farmer from the field ({lot_code})"), "cref": f"direct-{req.idempotency_key}", "at": now_utc})).scalar()
         await self.db.execute(text("""
             INSERT INTO consignment_items (consignment_id, intake_lot_id, sent_kg, keep_separate) VALUES (:c, :l, :kg, false)
         """), {"c": cid, "l": lot_id, "kg": net_kg})

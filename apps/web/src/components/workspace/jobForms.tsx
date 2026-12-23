@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 export type Stage = 'intake' | 'transit' | 'store' | 'raw' | 'wet' | 'dry' | 'green' | 'rest' | 'cupping' | 'ready' | 'packed';
 export interface Task {
   id: string;
-  type: 'dispatch' | 'receive' | 'put_away' | 'mill_start' | 'process' | 'check' | 'finish' | 'roast' | 'sample' | 'final' | 'pack' | 'wait' | 'rejected';
+  type: 'dispatch' | 'receive' | 'put_away' | 'mill_start' | 'process' | 'check' | 'finish' | 'roast' | 'sample' | 'final' | 'pack' | 'wait' | 'rejected' | 'sell';
   stage: Stage;
   codes: string[];
   title: string;
@@ -775,8 +775,19 @@ export function PackForm({ t, w, done, fail }: FormProps) {
   const { busy, run } = useBusy();
   const max = t.data.max_kg as number;
   const need = skus.reduce((a, s) => a + (lines[s.code] || 0) * s.grams, 0) / 1000;
+  // what has to be ground before packing: drip bags always filter grind, bags in the grind chosen
+  const dripKg = skus.filter((s) => s.kind === 'DRIP').reduce((a, s) => a + (lines[s.code] || 0) * s.grams, 0) / 1000;
+  const bagKg = need - dripKg;
+  const grindJobs: [string, number][] = [
+    ...(dripKg > 0 ? [[`Filter grind for drip bags`, dripKg] as [string, number]] : []),
+    ...(bagKg > 0 && grind !== 'WHOLE' ? [[`${GRINDS.find(([v]) => v === grind)?.[1] ?? grind} grind for bags`, bagKg] as [string, number]] : []),
+  ];
+  const [ground, setGround] = useState(false);
+  const key = grindJobs.map(([l, k]) => `${l}${k}`).join('|');
+  useEffect(() => setGround(false), [key]);
   return (
     <>
+      <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">1 · What to pack</div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {skus.map((s) => (
           <Stepper key={s.code} label={s.name} value={lines[s.code]} step={1} digits={0} onChange={(v) => setLines({ ...lines, [s.code]: v })} />
@@ -788,12 +799,30 @@ export function PackForm({ t, w, done, fail }: FormProps) {
       <div className={`mt-3 rounded-xl px-3 py-2 text-sm ${need > max ? 'bg-cherry-soft text-cherry' : 'bg-white'}`}>
         Uses <b className="tabular">{kg(need, 2)}</b> of {kg(max, 2)} · {need > max ? 'more than there is' : `${kg(max - need, 2)} stays in the store`}
       </div>
+      <div className="mb-2 mt-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">2 · Grind</div>
+      {grindJobs.length ? (
+        <div className={`rounded-xl border px-3 py-3 ${ground ? 'border-leaf/40 bg-leaf-soft' : 'border-gold/40 bg-white'}`}>
+          <ul className="space-y-1 text-sm text-ink">
+            {grindJobs.map(([l, k]) => (
+              <li key={l}>
+                ⚙ {l}: <b className="tabular">{kg(k, 2)}</b>
+              </li>
+            ))}
+          </ul>
+          <label className="mt-2 flex min-h-11 items-center gap-3 text-sm font-semibold text-ink">
+            <input type="checkbox" checked={ground} onChange={(e) => setGround(e.target.checked)} className="h-5 w-5" /> Ground and checked: ready to pack
+          </label>
+        </div>
+      ) : (
+        <p className="rounded-xl bg-white px-3 py-2 text-sm text-muted">Whole bean: nothing to grind.</p>
+      )}
+      <div className="mb-1 mt-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">3 · Pack and label</div>
       <div className="mt-3 max-w-xs">
         <Txt label="Packed by" value={op} onChange={setOp} />
       </div>
       <Go
         busy={busy}
-        disabled={need <= 0 || need > max}
+        disabled={need <= 0 || need > max || (grindJobs.length > 0 && !ground)}
         onClick={() =>
           run(async () => {
             const r = await post('/api/procurement/packing/runs', {

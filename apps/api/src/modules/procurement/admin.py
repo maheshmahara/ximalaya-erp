@@ -362,6 +362,40 @@ async def decide(code: str, body: DecideIn, u: dict = Depends(approver), db: Asy
     return {"code": code, "status": status, "result": result}
 
 
+class SignOffIn(DecideIn):
+    email: str = Field(min_length=3, max_length=200)
+    password: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/approvals/{code}/sign-off")
+async def sign_off(code: str, body: SignOffIn, request: Request, db: AsyncSession = Depends(get_db_session)):
+    """A manager signs on the operator's screen: their own email and password decide this one approval.
+    Nothing is kept on the device. Five wrong passwords in 15 minutes lock that email for a while."""
+    email = body.email.strip().lower()
+    fails = (await db.execute(text("""
+        SELECT COUNT(*) FROM audit_logs WHERE action = 'SIGNOFF_FAILED' AND user_email = :e AND created_at > now() - interval '15 minutes'
+    """), {"e": email})).scalar() or 0
+    if fails >= 5:
+        raise HTTPException(status_code=429, detail="Too many wrong passwords. Wait 15 minutes, or approve in the Admin panel.")
+    u = (await db.execute(text("SELECT id, email, full_name, role::text AS role, is_active, hashed_password FROM users WHERE LOWER(email) = :e"),
+                          {"e": email})).mappings().first()
+    if not u or not u["is_active"] or not verify_password(body.password, u["hashed_password"]):
+        await db.execute(text("""
+            INSERT INTO audit_logs (user_email, action, resource_type, resource_id, ip_address, payload)
+            VALUES (:e, 'SIGNOFF_FAILED', 'APPROVAL', :c, :ip, '{}'::jsonb)
+        """), {"e": email, "c": code, "ip": request.client.host if request.client else None})
+        await db.commit()
+        raise HTTPException(status_code=401, detail="That email and password do not match a manager's account.")
+    if u["role"] not in ("ADMIN", "MANAGER"):
+        raise HTTPException(status_code=403, detail="Only a manager or admin can sign this off.")
+    a = (await db.execute(text("SELECT requested_by FROM approvals WHERE code = :c"), {"c": code})).mappings().first()
+    who = {(u["full_name"] or "").strip().lower(), u["email"].lower()}
+    if a and (a["requested_by"] or "").strip().lower() in who:
+        raise HTTPException(status_code=403, detail="You asked for this yourself: another manager has to sign it off.")
+    await audit(db, dict(u), "SIGNOFF_ON_SCREEN", "APPROVAL", code, {"decision": body.decision})
+    return await decide(code, DecideIn(decision=body.decision, note=body.note, corrected_rate=body.corrected_rate), dict(u), db)
+
+
 # ------------------------------------------------------------------ staff
 
 @router.get("/users")

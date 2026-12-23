@@ -10,10 +10,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import { IMG, PNAME, GRADE, LEVELS, METHODS, USES, GRINDS, STEP_NO, r1, kg, ago, ref, post, Stepper, Chips, Go, Txt, useBusy, DispatchForm, ReceiveForm, PlaceChips, PutAwayForm, MillStartForm, ProcessForm, CheckForm, FinishForm, RoastForm, SampleForm, FinalForm, PackForm, FORMS } from '@/components/workspace/jobForms';
 import type { Stage, Task, Loc, Sku, Work, Done, FormProps, PlaceOpt, PlaceGroup } from '@/components/workspace/jobForms';
+import { SignOffPanel, useWaiting } from '@/components/workspace/SignOff';
+import { IntakePanel, type IntakeSaved } from '@/components/workspace/IntakePanel';
 
 /* ------------------------------------------------------------------ a job card */
 
-function Card({ t, w, open, onToggle, done, highlight }: { t: Task; w: Work; open: boolean; onToggle: () => void; done: Done; highlight: boolean }) {
+function Card({ t, w, open, onToggle, done, highlight, onSign }: { t: Task; w: Work; open: boolean; onToggle: () => void; done: Done; highlight: boolean; onSign: (code: string) => void }) {
   const [err, setErr] = useState<string | null>(null);
   const Form = FORMS[t.type];
   const el = useRef<HTMLDivElement>(null);
@@ -40,6 +42,7 @@ function Card({ t, w, open, onToggle, done, highlight }: { t: Task; w: Work; ope
           <span className="block truncate font-semibold text-ink">{t.title}</span>
           <span className="block truncate text-xs text-muted">{t.sub}</span>
           {t.urgent && <span className="block text-xs font-semibold text-honey">● {t.urgent}</span>}
+          {t.data.approval && <span className="block text-xs font-semibold text-cherry">● Waits for a manager: {t.data.approval.title}</span>}
         </span>
         <span className="hidden shrink-0 text-right sm:block">
           <span className="tabular block text-sm text-ink">{t.kg != null ? kg(t.kg) : ''}</span>
@@ -48,12 +51,26 @@ function Card({ t, w, open, onToggle, done, highlight }: { t: Task; w: Work; ope
         {t.action ? (
           <span className={`shrink-0 rounded-xl px-3 py-2 text-sm font-semibold ${open ? 'bg-line text-ink' : 'gold-fill'}`}>{open ? 'Close' : t.action}</span>
         ) : (
-          <span className="shrink-0 rounded-xl bg-line px-3 py-2 text-xs text-muted">{t.type === 'rejected' ? 'decide' : 'waiting'}</span>
+          <span className={`shrink-0 rounded-xl px-3 py-2 text-xs ${t.data.approval ? 'bg-cherry-soft font-semibold text-cherry' : t.type === 'sell' ? 'bg-leaf-soft font-semibold text-leaf' : 'bg-line text-muted'}`}>
+            {t.data.approval ? 'sign-off' : t.type === 'sell' ? 'for sales' : t.type === 'rejected' ? 'decide' : 'waiting'}
+          </span>
         )}
       </button>
       {open && (
         <div className="border-t border-line bg-cream/60 px-4 pb-4 pt-3">
-          {Form ? (
+          {t.data.approval && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cherry/30 bg-cherry-soft/60 px-3 py-2 text-sm text-cherry">
+              <span>Held for a manager: {t.data.approval.title}</span>
+              <button type="button" onClick={() => onSign(t.data.approval.code)} className="rounded-xl bg-[#1e1d21] px-4 py-2 font-semibold text-gold-bright">
+                Manager signs off here
+              </button>
+            </div>
+          )}
+          {t.type === 'sell' ? (
+            <p className="text-sm text-muted">
+              {t.data.units} packs labelled and in stock. Sales takes them from here: invoices with 13 % VAT draw these packs down, oldest best-before first.
+            </p>
+          ) : Form ? (
             <Form
               t={t}
               w={w}
@@ -64,7 +81,7 @@ function Card({ t, w, open, onToggle, done, highlight }: { t: Task; w: Work; ope
               fail={setErr}
             />
           ) : t.type === 'wait' && t.data.admin ? (
-            <p className="text-sm text-muted">The cupping result is in. An admin approves it in the Admin panel, then it comes back here ready to pack.</p>
+            <p className="text-sm text-muted">The cupping result is in. Once a manager signs it off, it comes back here ready to pack.</p>
           ) : t.type === 'wait' ? (
             <p className="text-sm text-muted">
               Resting until{' '}
@@ -142,6 +159,9 @@ export default function WorkspacePage() {
   const [flash, setFlash] = useState<{ msg: string; next: string | null } | null>(null);
   const [hl, setHl] = useState<string | null>(null);
   const followCodes = useRef<string[]>([]);
+  const waiting = useWaiting();
+  const [sign, setSign] = useState<string | null | false>(false);
+  const [intake, setIntake] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -182,7 +202,32 @@ export default function WorkspacePage() {
     setHl(null);
     followCodes.current = follow ? next : [];
     load();
+    // something got held for a manager just now: open the sign-off so it is done on the spot
+    const before = new Set(waiting.list.map((a) => a.code));
+    waiting.reload().then((l) => {
+      const fresh = l?.find((a) => !before.has(a.code) && a.mode === 'HOLD');
+      if (fresh) setSign(fresh.code);
+    });
   };
+  const signed = (m: string) => {
+    setSign(false);
+    setFlash({ msg: m, next: null });
+    waiting.reload();
+    load();
+  };
+  const intakeSaved = useCallback((s: IntakeSaved) => {
+    waiting.reload();
+    if (s.consignment && s.mode === 'FARMER_TO_STORE') {
+      // the farmer is at the store desk: next is weighing it in and putting it in a box
+      followCodes.current = [s.consignment];
+      setFlash({ msg: `${s.lot} saved. Now weigh it in and put it in a box.`, next: null });
+      setIntake(false);
+    } else {
+      setFlash({ msg: `${s.lot} saved at the collection point. It goes on the delivery schedule.`, next: null });
+    }
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load]);
 
   const tasks = useMemo(() => (w ? w.tasks.filter((t) => stage === 'all' || t.stage === stage) : []), [w, stage]);
   const focused = w && open ? w.tasks.find((t) => t.id === open) ?? null : null;
@@ -213,6 +258,13 @@ export default function WorkspacePage() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => setIntake(true)} className="gold-fill inline-flex min-h-11 items-center rounded-xl px-4 text-sm font-semibold">
+                + Farmer intake
+              </button>
+              <button type="button" onClick={() => setSign(null)} className={`inline-flex min-h-11 items-center gap-2 rounded-xl border px-4 text-sm ${waiting.list.length ? 'border-cherry/60 bg-cherry/20 text-white' : 'border-white/20 bg-white/5 text-night-text'}`}>
+                Manager sign-off
+                <span className={`tabular rounded-full px-1.5 text-xs font-semibold ${waiting.list.length ? 'bg-cherry text-white' : 'bg-white/10'}`}>{waiting.list.length}</span>
+              </button>
               <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/20 bg-white/5 px-3 text-sm text-night-text">
                 <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} className="h-4 w-4" /> Follow the coffee to its next step
               </label>
@@ -247,7 +299,7 @@ export default function WorkspacePage() {
                     >
                       <span className="tabular w-5 text-[11px] opacity-70">{STEP_NO[s.key]}</span>
                       <span className="flex-1">{s.title}</span>
-                      {n > 0 ? <span className="tabular rounded-full bg-gold px-1.5 text-xs font-semibold text-[#1e1d21]">{n}</span> : waiting ? <span className="text-xs">{waiting} waiting</span> : null}
+                      {n > 0 ? <span className="tabular rounded-full bg-gold px-1.5 text-xs font-semibold text-[#1e1d21]">{n}</span> : waiting ? <span className="text-xs">{waiting} {s.key === 'packed' ? 'for sales' : 'waiting'}</span> : null}
                     </button>
                   </li>
                 );
@@ -284,7 +336,7 @@ export default function WorkspacePage() {
               />
             )}
             {w && focused && (
-              <Card key={focused.id} t={focused} w={w} open highlight={false} onToggle={() => openJob(null)} done={done} />
+              <Card key={focused.id} t={focused} w={w} open highlight={false} onToggle={() => openJob(null)} done={done} onSign={setSign} />
             )}
             <div className={`space-y-2.5 ${focused ? 'hidden' : ''}`}>
               {w &&
@@ -295,17 +347,20 @@ export default function WorkspacePage() {
                     w={w}
                     open={open === t.id}
                     highlight={hl === t.id}
-                    onToggle={() => openJob(t.action || t.type === 'wait' || t.type === 'rejected' ? t.id : null)}
+                    onToggle={() => openJob(t.action || t.type === 'wait' || t.type === 'rejected' || t.type === 'sell' || t.data.approval ? t.id : null)}
                     done={done}
+                    onSign={setSign}
                   />
                 ))}
               {w && !focused && tasks.length === 0 && <div className="glass rounded-2xl px-5 py-10 text-center text-sm text-muted">Nothing to do in this step right now.</div>}
             </div>
             {w && (
               <p className="mt-4 text-xs text-muted">
-                Packed coffee goes on to Sales. Anything unusual (cancelling a run, splitting a batch, moving boxes) is still on each module&apos;s own page.
+                From the farmer to the packed bag on this one page: farmer intake, the store, milling, roasting, cupping, grinding and packing. Held work is signed off here by a manager. Packed coffee goes on to Sales.
               </p>
             )}
+            {sign !== false && <SignOffPanel list={waiting.list} focus={sign} onClose={() => setSign(false)} onDone={signed} />}
+            {intake && <IntakePanel onClose={() => { setIntake(false); load(); }} onSaved={intakeSaved} />}
           </main>
         </div>
       </div>

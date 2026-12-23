@@ -578,6 +578,16 @@ def _task(id_, type_, stage, codes, title, sub, kg=None, since=None, product=Non
             "prefill": prefill or {}, "data": data or {}}
 
 
+@router.get("/approvals")
+async def waiting_approvals(db: AsyncSession = Depends(get_db_session)):
+    """What waits for a manager, for the operator's screen (a manager signs it off there with their own password)."""
+    rows = (await db.execute(text("""
+        SELECT code, kind, mode, ref_code, title, detail, amount, payload, requested_by, requested_at
+        FROM approvals WHERE status = 'PENDING' ORDER BY requested_at
+    """))).mappings().all()
+    return [{**dict(r), "amount": f(r["amount"]), "requested_at": iso(r["requested_at"])} for r in rows]
+
+
 @router.get("/work")
 async def work(db: AsyncSession = Depends(get_db_session)):
     """Every open job along the chain, with the form already filled from the record and from what was done last time."""
@@ -857,6 +867,26 @@ async def work(db: AsyncSession = Depends(get_db_session)):
              "use": LEVEL_USE.get(s["roast_level"] or "", "OMNI"), "notes": list(s["notes"] or [])},
             {"session": s["session"], "grader": f(s["grader"]), "class_avg": f(s["class_avg"]), "cuppers": s["cuppers"]},
         ))
+
+    # packed stock, ready for Sales (no job here: Sales takes it from these packs)
+    for p in (await q("""
+        SELECT k.sku, s.name, s.kind, k.grind, SUM(k.units_left) AS units, SUM(k.units_left * s.grams) / 1000.0 AS kg,
+               MIN(k.best_before) AS bb, MIN(k.created_at) AS since, COUNT(*) AS packs
+        FROM packs k JOIN pack_skus s ON s.code = k.sku
+        WHERE k.units_left > 0 GROUP BY k.sku, s.name, s.kind, k.grind, s.sort ORDER BY s.sort, k.grind
+    """)).mappings():
+        grind = "filter grind" if p["kind"] == "DRIP" else {"WHOLE": "whole bean", "ESPRESSO": "espresso grind", "FILTER": "filter grind",
+                                                            "FRENCH_PRESS": "french press grind"}.get(p["grind"], p["grind"])
+        tasks.append(_task(f"sell:{p['sku']}:{p['grind']}", "sell", "packed", [p["sku"]], f"{int(p['units'])} × {p['name']}",
+                           f"{grind} · best before {p['bb']:%d %b %Y}" if p["bb"] else grind, p["kg"], p["since"], "ROASTED_BEANS",
+                           None, None, {}, {"units": int(p["units"]), "sku": p["sku"], "grind": p["grind"]}))
+
+    # anything held for a manager: the job says so, and the manager can sign it off on the same screen
+    held = (await q("SELECT code, kind, ref_code, title FROM approvals WHERE status = 'PENDING'")).mappings().all()
+    for t in tasks:
+        a = next((h for h in held if h["ref_code"] and h["ref_code"] in t["codes"]), None)
+        if a:
+            t["data"]["approval"] = {"code": a["code"], "kind": a["kind"], "title": a["title"]}
 
     order = {k: i for i, (k, *_) in enumerate(STAGES)}
     tasks.sort(key=lambda t: (t["action"] is None, t["urgent"] is None, order.get(t["stage"], 99), -(t["age_days"] or 0)))

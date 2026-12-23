@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useMapFullscreen } from '@/components/map/useMapFullscreen';
 import RackRoom3D from '@/components/store/RackRoom3D';
 import { rackUnits, type RackFace } from '@/components/store/Rack3D';
+import StoreBoard, { type BoardOpen, type CountDue, type DoneMove } from '@/components/store/StoreBoard';
 import { PRODUCT_COLOR } from '@/components/store/colors';
 import { FORMS, IMG, PNAME, Go, Stepper, Txt, PlaceChips, kg, post, ref, useBusy } from '@/components/workspace/jobForms';
 import type { Task, Work, PlaceOpt } from '@/components/workspace/jobForms';
@@ -188,29 +189,52 @@ function BatchImg({ product }: { product: string }) {
 
 type Saved = (message: string, select?: Sel | null) => void;
 
+/** The store operator's name, remembered on this tablet so every record says who did it. */
+function useOperator(): [string, (v: string) => void, () => void] {
+  const [by, setBy] = useState('');
+  useEffect(() => {
+    try {
+      setBy(localStorage.getItem('xi.storeOperator') ?? '');
+    } catch {
+      /* private mode */
+    }
+  }, []);
+  const keep = () => {
+    try {
+      if (by.trim()) localStorage.setItem('xi.storeOperator', by.trim());
+    } catch {
+      /* private mode */
+    }
+  };
+  return [by, setBy, keep];
+}
+
+/** Free places for a batch, best first: fits, already holds the same coffee, already in use, then by code. */
+function rankPlaces(positions: Pos[], b: { kg: number; product: string; position_id?: string | null }): PlaceOpt[] {
+  const list = positions
+    .filter((p) => p.active && p.id !== b.position_id)
+    .map((p) => {
+      const free = p.capacity_kg != null ? Math.max(0, Math.round((p.capacity_kg - p.kg) * 10) / 10) : null;
+      return {
+        id: p.id,
+        code: p.code,
+        label: p.label ?? '',
+        free_kg: free,
+        used_kg: Math.round(p.kg * 10) / 10,
+        fits: free == null || free >= b.kg,
+        same: p.products.some((x) => x.product === b.product),
+        empty: p.kg < 0.001,
+      };
+    });
+  list.sort((x, y) => Number(y.fits) - Number(x.fits) || Number(y.same) - Number(x.same) || Number(x.empty) - Number(y.empty) || x.code.localeCompare(y.code));
+  return list;
+}
+
 /** Put away or move: pick a box, best fits first. */
 function MoveForm({ b, positions, saved, fail }: { b: Batch; positions: Pos[]; saved: Saved; fail: (m: string) => void }) {
-  const opts: PlaceOpt[] = useMemo(() => {
-    const list = positions
-      .filter((p) => p.active && p.id !== b.position_id)
-      .map((p) => {
-        const free = p.capacity_kg != null ? Math.max(0, Math.round((p.capacity_kg - p.kg) * 10) / 10) : null;
-        return {
-          id: p.id,
-          code: p.code,
-          label: p.label ?? '',
-          free_kg: free,
-          used_kg: Math.round(p.kg * 10) / 10,
-          fits: free == null || free >= b.kg,
-          same: p.products.some((x) => x.product === b.product),
-          empty: p.kg < 0.001,
-        };
-      });
-    list.sort((x, y) => Number(y.fits) - Number(x.fits) || Number(y.same) - Number(x.same) || Number(x.empty) - Number(y.empty) || x.code.localeCompare(y.code));
-    return list.slice(0, 12);
-  }, [positions, b]);
+  const opts: PlaceOpt[] = useMemo(() => rankPlaces(positions, b).slice(0, 12), [positions, b]);
   const [pos, setPos] = useState<string | null>(opts.find((o) => o.fits)?.id ?? null);
-  const [by, setBy] = useState('');
+  const [by, setBy, keepBy] = useOperator();
   const { busy, run } = useBusy();
   const chosen = opts.find((o) => o.id === pos);
   return (
@@ -226,6 +250,7 @@ function MoveForm({ b, positions, saved, fail }: { b: Batch; positions: Pos[]; s
         disabled={!pos}
         onClick={() =>
           run(async () => {
+            keepBy();
             await post(`/api/procurement/store/batches/${b.code}/put-away`, { client_ref: ref(), position_id: pos, recorded_by: by || null });
             saved(`${b.code} ${b.position_id ? 'moved' : 'placed'} in ${chosen?.code}.`, { k: 'batch', id: b.code });
           }, fail)
@@ -240,7 +265,7 @@ function MoveForm({ b, positions, saved, fail }: { b: Batch; positions: Pos[]; s
 function MoistureForm({ b, limits, saved, fail }: { b: Batch; limits: Record<string, [number, number]>; saved: Saved; fail: (m: string) => void }) {
   const [txt, setTxt] = useState('');
   const [list, setList] = useState<number[]>([]);
-  const [by, setBy] = useState('');
+  const [by, setBy, keepBy] = useOperator();
   const { busy, run } = useBusy();
   const add = () => {
     const v = parseFloat(txt.replace(',', '.'));
@@ -291,6 +316,7 @@ function MoistureForm({ b, limits, saved, fail }: { b: Batch; limits: Record<str
         disabled={!list.length}
         onClick={() =>
           run(async () => {
+            keepBy();
             const r = await post<{ moisture_pct: number; flag: string | null }>(`/api/procurement/store/batches/${b.code}/moisture`, { client_ref: ref(), readings: list, recorded_by: by || null });
             saved(`${b.code}: ${r.moisture_pct} % moisture${r.flag === 'REDRY' ? ' — re-dry it' : r.flag === 'WATCH' ? ' — keep an eye on it' : ''}.`, { k: 'batch', id: b.code });
           }, fail)
@@ -305,7 +331,7 @@ function MoistureForm({ b, limits, saved, fail }: { b: Batch; limits: Record<str
 /** Count one batch, or everything in a box, side or rack: the book is set to the count. */
 function CountForm({ batches, what, saved, fail }: { batches: Batch[]; what: string; saved: Saved; fail: (m: string) => void }) {
   const [vals, setVals] = useState<Record<string, number>>(() => Object.fromEntries(batches.map((b) => [b.code, b.kg])));
-  const [by, setBy] = useState('');
+  const [by, setBy, keepBy] = useOperator();
   const { busy, run } = useBusy();
   useEffect(() => setVals(Object.fromEntries(batches.map((b) => [b.code, b.kg]))), [batches]);
   if (!batches.length) return <p className="text-sm text-muted">Nothing in {what} to count.</p>;
@@ -336,6 +362,7 @@ function CountForm({ batches, what, saved, fail }: { batches: Batch[]; what: str
         busy={busy}
         onClick={() =>
           run(async () => {
+            keepBy();
             const r = await post<{ held_for_approval: { batch_code: string; approval: string }[]; total_difference_kg: number }>(`/api/procurement/store/stock-count`, {
               client_ref: ref(),
               lines: batches.map((b) => ({ batch_code: b.code, counted_kg: vals[b.code] ?? b.kg })),
@@ -363,7 +390,26 @@ export default function StoreRoomPage() {
   const [sel, setSel] = useState<Sel | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set(['arriving', 'loose', 'store', 'out']));
   const [tab, setTab] = useState<string>('');
-  const [popup, setPopup] = useState(true);
+  const [popup, setPopup] = useState(false);
+  const [view, setViewState] = useState<'board' | 'room'>('board');
+  const [jobOnly, setJobOnly] = useState(false);
+  const [today, setToday] = useState<{ done: DoneMove[]; count_due: CountDue[]; count_every_days: number } | null>(null);
+  const setView = (v: 'board' | 'room') => {
+    setViewState(v);
+    try {
+      localStorage.setItem('xi.storeView', v);
+    } catch {
+      /* private mode */
+    }
+  };
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem('xi.storeView');
+      if (v === 'room' || v === 'board') setViewState(v);
+    } catch {
+      /* private mode */
+    }
+  }, []);
   const [treeOpen, setTreeOpen] = useState(true);
   const [full, setFull] = useState(false);
   const [resetKey, setResetKey] = useState(0);
@@ -384,6 +430,9 @@ export default function StoreRoomPage() {
       setOv(o);
       setW(wk);
       setErr(null);
+      getJson<{ done: DoneMove[]; count_due: CountDue[]; count_every_days: number }>(`/api/procurement/store/today?location_id=${o.location_id}`)
+        .then(setToday)
+        .catch(() => setToday(null));
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not load the store');
     }
@@ -435,9 +484,10 @@ export default function StoreRoomPage() {
     return n;
   });
   /** choose a node, and unfold the branches down to it */
-  const choose = (s: Sel, also: string[] = [], t = '') => {
+  const choose = (s: Sel, also: string[] = [], t = '', only = false) => {
     setSel(s);
     setTab(t);
+    setJobOnly(only);
     setPopup(true);
     setFormErr(null);
     setOpen((o) => new Set([...Array.from(o), ...also]));
@@ -456,6 +506,10 @@ export default function StoreRoomPage() {
     setFlash(m);
     setFormErr(null);
     setTab('');
+    if (jobOnly) {
+      setJobOnly(false);
+      setPopup(false);
+    }
     load().then(() => {
       if (next !== undefined) setSel(next);
     });
@@ -515,6 +569,22 @@ export default function StoreRoomPage() {
   /* ---- the panel ---- */
   const tabs = (list: [string, string][], el: (t: string) => ReactNode) => {
     const cur = list.some(([k]) => k === tab) ? tab : list[0]?.[0];
+    if (jobOnly && list.some(([k]) => k === tab)) {
+      const label = list.find(([k]) => k === tab)![1];
+      return (
+        <>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <span className="rounded-full bg-[#1e1d21] px-4 py-2 text-sm font-semibold text-gold-bright">{label}</span>
+            {list.length > 1 && (
+              <button type="button" onClick={() => setJobOnly(false)} className="text-xs font-semibold text-gold-deep underline">
+                Other jobs for this
+              </button>
+            )}
+          </div>
+          {el(tab)}
+        </>
+      );
+    }
     return (
       <>
         {list.length > 1 && (
@@ -680,7 +750,11 @@ export default function StoreRoomPage() {
         </div>
         {tabs(list, (k) =>
           k.startsWith('t:') ? (
-            taskForm(out.find((t) => `t:${t.id}` === k)!)
+            batch.moisture_flag === 'REDRY' ? (
+              <p className="rounded-xl bg-cherry-soft px-4 py-3 text-sm text-cherry">🔒 Too wet to send out. Re-dry it, then take a new moisture reading; it unlocks when the reading is fine.</p>
+            ) : (
+              taskForm(out.find((t) => `t:${t.id}` === k)!)
+            )
           ) : k === 'move' || k === 'place' ? (
             <MoveForm key={batch.code} b={batch} positions={ov!.positions} saved={saved} fail={setFormErr} />
           ) : k === 'moist' ? (
@@ -780,9 +854,37 @@ export default function StoreRoomPage() {
     </button>
   );
 
+  /** the best free place for a batch (same coffee first, then the emptiest that fits) */
+  const bestBox = (b: { kg: number; product: string }) => {
+    const c = rankPlaces(ov?.positions ?? [], b).find((o) => o.fits);
+    return c ? `${c.code}${c.free_kg != null ? ` (${Math.round(c.free_kg)} kg free)` : ''}` : null;
+  };
+  const openCard = (o: BoardOpen) => {
+    if (o.k === 'con') choose({ k: 'con', id: o.id }, [], '', true);
+    else if (o.k === 'batch') choose({ k: 'batch', id: o.code }, [], o.tab, true);
+    else choose({ k: 'box', id: o.id }, [], o.tab, true);
+  };
+
   return (
-    <div ref={wrap} className={`${full ? 'fixed inset-0 z-[60]' : 'relative h-[calc(100dvh-65px)] min-h-[560px]'} overflow-hidden bg-[#2c2a27]`}>
+    <div ref={wrap} className={`${full ? 'fixed inset-0 z-[60]' : 'relative h-[calc(100dvh-65px)] min-h-[560px]'} overflow-hidden ${view === 'board' ? 'bg-[#f1ebe2]' : 'bg-[#2c2a27]'}`}>
+      {/* the board: every job as a card */}
+      {view === 'board' && ov && (
+        <div className="absolute inset-x-0 bottom-0 top-[140px] md:top-[84px]">
+          <StoreBoard
+            arriving={arriving}
+            loose={loose}
+            batches={ov.batches}
+            outTasks={outTasks}
+            countDue={today?.count_due ?? []}
+            countEvery={today?.count_every_days ?? 30}
+            done={today?.done ?? []}
+            bestBox={bestBox}
+            onOpen={openCard}
+          />
+        </div>
+      )}
       {/* the room fills the page */}
+      {view === 'room' && (
       <div className="absolute inset-0">
         {unit ? (
           <RackRoom3D
@@ -800,6 +902,7 @@ export default function StoreRoomPage() {
           <div className="grid h-full place-items-center text-sm text-night-muted">{ov ? 'No rack set up yet: add one in Central store → Edit layout.' : 'Opening the store room…'}</div>
         )}
       </div>
+      )}
 
       {/* top bar */}
       <div className={`absolute inset-x-3 top-3 z-10 flex flex-wrap items-center gap-2 rounded-2xl px-4 py-2.5 room-glass border border-white/50 bg-[rgba(255,250,242,0.42)] shadow-[0_10px_40px_rgba(20,10,5,0.35)] backdrop-blur-2xl backdrop-saturate-150`}>
@@ -809,7 +912,8 @@ export default function StoreRoomPage() {
             {ov ? `${kg(ov.total_kg, 0)} in store${totalCap ? ` · ${Math.round((placedKg / totalCap) * 100)} % full` : ''}${unit ? ` · ${unit.name}` : ''}` : 'Loading…'}
           </p>
         </div>
-        <div className="hidden flex-1 flex-wrap items-center gap-1.5 md:flex">
+        {view === 'board' && <p className="hidden flex-1 text-sm text-ink/70 md:block">Each card is one job, oldest first. Press its button, do it, done.</p>}
+        <div className={`hidden flex-1 flex-wrap items-center gap-1.5 ${view === 'room' ? 'md:flex' : ''}`}>
           {chip('arriving', 'Arriving', String(arriving.length), 'bg-[#e0a020]')}
           <span className="text-ink/40" aria-hidden>›</span>
           {chip('loose', 'Not placed', String(loose.length), loose.length ? 'bg-honey' : 'bg-[#2e8b57]')}
@@ -822,6 +926,13 @@ export default function StoreRoomPage() {
           </button>
         </div>
         <div className="ml-auto flex items-center gap-1.5">
+          <div role="group" aria-label="View" className="flex rounded-xl border border-white/60 bg-white/40 p-0.5">
+            {(['board', 'room'] as const).map((v) => (
+              <button key={v} type="button" aria-pressed={view === v} onClick={() => { setView(v); setPopup(v === 'room'); setJobOnly(false); if (v === 'room') setSel(null); }} className={`min-h-9 rounded-[10px] px-3 text-sm font-semibold ${view === v ? 'bg-[#1e1d21] text-gold-bright' : 'text-ink'}`}>
+                {v === 'board' ? 'Jobs board' : '3D room'}
+              </button>
+            ))}
+          </div>
           {ov && ov.stores.length > 1 && (
             <select value={ov.location_id} onChange={(e) => { setStore(e.target.value); setSel(null); }} aria-label="Store" className="min-h-10 rounded-xl border border-white/60 bg-white/50 px-2 text-sm text-ink">
               {ov.stores.map((x) => (
@@ -831,7 +942,9 @@ export default function StoreRoomPage() {
               ))}
             </select>
           )}
-          <button type="button" onClick={() => { setSel(null); setPopup(true); setTab(''); }} className="gold-fill min-h-10 rounded-xl px-3 text-sm font-semibold">
+          {view === 'room' && (
+          <>
+          <button type="button" onClick={() => { setSel(null); setPopup(true); setTab(''); setJobOnly(false); }} className="gold-fill min-h-10 rounded-xl px-3 text-sm font-semibold">
             Jobs {allTodos.length ? `(${allTodos.length})` : ''}
           </button>
           <button type="button" onClick={() => setTreeOpen((v) => !v)} aria-pressed={treeOpen} className="min-h-10 rounded-xl border border-white/60 bg-white/40 px-3 text-sm text-ink hover:bg-white/70">
@@ -840,6 +953,8 @@ export default function StoreRoomPage() {
           <button type="button" onClick={() => setResetKey((n) => n + 1)} className="hidden min-h-10 rounded-xl border border-white/60 bg-white/40 px-3 text-sm text-ink hover:bg-white/70 sm:block">
             Reset view
           </button>
+          </>
+          )}
           <button type="button" onClick={() => setFull((v) => !v)} aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen' : 'Full screen'} className="grid min-h-10 w-10 place-items-center rounded-xl border border-white/60 bg-white/40 text-ink hover:bg-white/70">
             {full ? '⤡' : '⤢'}
           </button>
@@ -847,7 +962,7 @@ export default function StoreRoomPage() {
       </div>
 
       {/* the tree, floating on the left */}
-      {treeOpen && (
+      {treeOpen && view === 'room' && (
         <nav aria-label="Store tree" className={`absolute bottom-3 left-3 top-[140px] z-10 md:top-[84px] w-[min(330px,calc(100%-1.5rem))] overflow-y-auto rounded-3xl p-2.5 room-glass border border-white/50 bg-[rgba(255,250,242,0.42)] shadow-[0_10px_40px_rgba(20,10,5,0.35)] backdrop-blur-2xl backdrop-saturate-150`}>
             <ul className="space-y-0.5">
               <Node depth={0} icon={<Icon c="bg-[#fbe9c4] text-[#8a5a00]">🚚</Icon>} label="Arriving" sub={arriving.length ? `${arriving.length} on the road` : 'nothing on the road'} right={arriving.length ? kg(arrivingKg, 0) : ''} open={open.has('arriving')} onToggle={arriving.length ? () => toggle('arriving') : undefined} selected={same(sel, { k: 'section', id: 'arriving' })} onSelect={() => choose({ k: 'section', id: 'arriving' }, ['arriving'])}>
@@ -914,8 +1029,9 @@ export default function StoreRoomPage() {
       )}
 
       {/* the job pop-up, on the right */}
+      {view === 'board' && popup && <button type="button" aria-label="Close the job" onClick={() => setPopup(false)} className="absolute inset-0 z-10 bg-[#1e1d21]/25 backdrop-blur-[2px]" />}
       {popup ? (
-        <section aria-live="polite" aria-label="Jobs" className={`absolute bottom-3 right-3 top-[42%] z-10 flex md:top-[84px] w-[min(440px,calc(100%-1.5rem))] flex-col rounded-3xl room-glass border border-white/50 bg-[rgba(255,250,242,0.42)] shadow-[0_10px_40px_rgba(20,10,5,0.35)] backdrop-blur-2xl backdrop-saturate-150`}>
+        <section aria-live="polite" aria-label="Jobs" className={`absolute bottom-3 right-3 top-[42%] z-20 flex md:top-[84px] w-[min(460px,calc(100%-1.5rem))] flex-col rounded-3xl room-glass border border-white/50 bg-[rgba(255,250,242,0.42)] shadow-[0_10px_40px_rgba(20,10,5,0.35)] backdrop-blur-2xl backdrop-saturate-150`}>
           <div className="flex items-start gap-3 border-b border-white/50 px-5 pb-3 pt-4">
             {batch && IMG[batch.product] && (
               // eslint-disable-next-line @next/next/no-img-element
@@ -935,15 +1051,15 @@ export default function StoreRoomPage() {
             {formErr && <p className="mt-3 rounded-xl bg-cherry-soft px-3 py-2 text-sm text-cherry">{formErr}</p>}
           </div>
         </section>
-      ) : (
+      ) : view === 'board' ? null : (
         <button type="button" onClick={() => setPopup(true)} className={`absolute bottom-4 right-4 z-10 rounded-2xl px-4 py-3 text-sm font-semibold text-ink room-glass border border-white/50 bg-[rgba(255,250,242,0.42)] shadow-[0_10px_40px_rgba(20,10,5,0.35)] backdrop-blur-2xl backdrop-saturate-150`}>
           {title} · open jobs
         </button>
       )}
 
-      <p className="pointer-events-none absolute bottom-4 left-1/2 z-0 -translate-x-1/2 rounded-full bg-[#1e1d21]/60 px-3 py-1 text-xs text-night-text backdrop-blur">
+      {view === 'room' && <p className="pointer-events-none absolute bottom-4 left-1/2 z-0 -translate-x-1/2 rounded-full bg-[#1e1d21]/60 px-3 py-1 text-xs text-night-text backdrop-blur">
         Drag to look around · tap a box for its jobs
-      </p>
+      </p>}
     </div>
   );
 }

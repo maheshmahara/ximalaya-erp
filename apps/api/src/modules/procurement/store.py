@@ -199,6 +199,48 @@ async def overview(location_id: Optional[UUID] = None, db: AsyncSession = Depend
     }
 
 
+COUNT_EVERY_DAYS = 30
+
+
+@router.get("/today")
+async def store_today(location_id: Optional[UUID] = None, db: AsyncSession = Depends(get_db_session)):
+    """What the store team did today (Nepal time), and the places whose stock has not been counted for a while."""
+    loc = await default_store(db, location_id)
+    done = (await db.execute(text("""
+        SELECT m.kind, m.kg_change, m.kg_after, m.moisture_pct, m.note, m.recorded_by, m.at,
+               b.code, b.product, fp.code AS from_pos, tp.code AS to_pos
+        FROM stock_movements m JOIN stock_batches b ON b.id = m.batch_id
+        LEFT JOIN store_positions fp ON fp.id = m.from_position_id
+        LEFT JOIN store_positions tp ON tp.id = m.to_position_id
+        WHERE b.location_id = :l
+          AND (m.at AT TIME ZONE 'Asia/Kathmandu')::date = (now() AT TIME ZONE 'Asia/Kathmandu')::date
+        ORDER BY m.at DESC LIMIT 80
+    """), {"l": loc})).mappings().all()
+    due = (await db.execute(text("""
+        SELECT p.id, p.code, p.label, SUM(b.kg) AS kg, COUNT(b.id) AS batches,
+               MAX(c.last_count) AS last_count, MIN(b.created_at) AS since
+        FROM store_positions p
+        JOIN stock_batches b ON b.position_id = p.id AND b.status = 'IN_STOCK' AND b.kg > 0
+        LEFT JOIN LATERAL (SELECT MAX(m.at) AS last_count FROM stock_movements m
+                           WHERE m.batch_id = b.id AND m.kind = 'STOCK_COUNT') c ON TRUE
+        WHERE p.location_id = :l
+        GROUP BY p.id, p.code, p.label
+        HAVING COALESCE(MAX(c.last_count), MIN(b.created_at)) < now() - make_interval(days => :d)
+        ORDER BY COALESCE(MAX(c.last_count), MIN(b.created_at))
+    """), {"l": loc, "d": COUNT_EVERY_DAYS})).mappings().all()
+    f = lambda v: float(v) if v is not None else None
+    return {
+        "location_id": str(loc),
+        "count_every_days": COUNT_EVERY_DAYS,
+        "done": [{"kind": r["kind"], "kg_change": f(r["kg_change"]), "kg_after": f(r["kg_after"]), "moisture_pct": f(r["moisture_pct"]),
+                  "note": r["note"], "by": r["recorded_by"], "at": r["at"].isoformat(), "code": r["code"], "product": r["product"],
+                  "from_pos": r["from_pos"], "to_pos": r["to_pos"]} for r in done],
+        "count_due": [{"position_id": str(r["id"]), "code": r["code"], "label": r["label"], "kg": f(r["kg"]), "batches": r["batches"],
+                       "last_count": r["last_count"].isoformat() if r["last_count"] else None,
+                       "since": r["since"].isoformat() if r["since"] else None} for r in due],
+    }
+
+
 @router.get("/batches/{code}")
 async def batch_detail(code: str, db: AsyncSession = Depends(get_db_session)):
     r = (await db.execute(text(BATCH_SQL + " WHERE b.code = :c"), {"c": code})).mappings().first()

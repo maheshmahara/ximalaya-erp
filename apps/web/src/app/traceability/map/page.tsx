@@ -86,11 +86,13 @@ const PRODUCTS: Record<string, { label: string; color: string }> = {
   ROASTED_BEANS: { label: 'Roasted', color: '#6b3e1e' },
 };
 const GRADE: Record<string, string> = {
+  SCREEN_17: 'Screen 17',
+  SCREEN_16: 'Screen 16',
+  SCREEN_15: 'Screen 15',
   SCREEN_18: 'Screen 18+',
-  SCREEN_16: 'Screen 16–17',
   SCREEN_14: 'Screen 14–15',
   SCREEN_LOW: 'Below 14',
-  REJECT: 'Rejects',
+  REJECT: 'Below 15 & rejects',
 };
 // one hue, light -> deep, for "how much" (kg) on top of satellite imagery
 const GOLD = ['#fbeec8', '#f3cf73', '#d9a23f', '#a8711c', '#6e4a0e'];

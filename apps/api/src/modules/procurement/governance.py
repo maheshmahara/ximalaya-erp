@@ -32,8 +32,8 @@ DEFAULTS: dict = {
     },
     "tax": {"vat_pct": 13.0},
     "yields": {                         # share of the input that comes out as each grade (until history exists)
-        "DRY:PARCHMENT": {"SCREEN_18": 0.24, "SCREEN_16": 0.27, "SCREEN_14": 0.15, "SCREEN_LOW": 0.06, "REJECT": 0.04, "HUSK": 0.20},
-        "DRY:DRY_CHERRY": {"SCREEN_18": 0.13, "SCREEN_16": 0.16, "SCREEN_14": 0.10, "SCREEN_LOW": 0.04, "REJECT": 0.03, "HUSK": 0.50},
+        "DRY:PARCHMENT": {"SCREEN_17": 0.30, "SCREEN_16": 0.24, "SCREEN_15": 0.18, "REJECT": 0.08, "HUSK": 0.20},
+        "DRY:DRY_CHERRY": {"SCREEN_17": 0.16, "SCREEN_16": 0.13, "SCREEN_15": 0.12, "REJECT": 0.09, "HUSK": 0.50},
         "WET:WASHED": {"PARCHMENT": 0.20, "PULP": 0.42},
         "WET:HONEY": {"PARCHMENT": 0.22, "PULP": 0.40},
         "WET:ANAEROBIC": {"PARCHMENT": 0.20, "PULP": 0.42},
@@ -73,7 +73,14 @@ async def setting(db: AsyncSession, key: str) -> Any:
         return base
     if isinstance(v, str):
         v = json.loads(v)
-    return _merge(base, v) if base is not None else v
+    out = _merge(base, v) if base is not None else v
+    if key == "yields" and isinstance(out, dict):
+        # screens 18 / 14 / below 14 are no longer graded (only 17, 16, 15): drop them from older saved shares
+        for split in out.values():
+            if isinstance(split, dict):
+                for old in ("SCREEN_18", "SCREEN_14", "SCREEN_LOW"):
+                    split.pop(old, None)
+    return out
 
 
 async def save_setting(db: AsyncSession, key: str, value: Any, by: Optional[str]):

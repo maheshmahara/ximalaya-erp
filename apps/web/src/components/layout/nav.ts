@@ -14,10 +14,10 @@ export const NAV: NavGroup[] = [
     label: "Overview",
     items: [
       { label: "Home", href: "/" },
-      { label: "Dashboard", href: "/dashboard" },
+      { label: "Master dashboard", href: "/dashboard" },
       { label: "Workspace", href: "/workspace" },
       { label: "Process roadmap", href: "/tracking" },
-      { label: "Analytics", href: "/analytics/overview" },
+      { label: "Analytics & forecasts", href: "/analytics/overview" },
       { label: "Admin panel", href: "/admin" },
     ],
   },

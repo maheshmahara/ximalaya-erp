@@ -98,7 +98,7 @@ interface Session {
 /* ------------------------------------------------------------------ helpers */
 
 const LEVEL: Record<string, string> = { LIGHT: 'Light', MEDIUM_LIGHT: 'Medium-light', MEDIUM: 'Medium', MEDIUM_DARK: 'Medium-dark', DARK: 'Dark' };
-const SCREEN: Record<string, string> = { SCREEN_18: 'Screen 18+', SCREEN_16: 'Screen 16–17', SCREEN_14: 'Screen 14–15', SCREEN_LOW: 'Below 14', REJECT: 'Rejects' };
+const SCREEN: Record<string, string> = { SCREEN_17: 'Screen 17', SCREEN_16: 'Screen 16', SCREEN_15: 'Screen 15', SCREEN_18: 'Screen 18+', SCREEN_14: 'Screen 14–15', SCREEN_LOW: 'Below 14', REJECT: 'Below 15 & rejects' };
 const ref = () => `cup-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const day = (s: string) => new Date(s).toLocaleDateString('en-GB', { timeZone: 'Asia/Kathmandu', day: 'numeric', month: 'short' });
 const noteColor = (n: string) => NOTE_GROUPS.find(([, , ns]) => ns.includes(n))?.[1] ?? '#1e1d21';

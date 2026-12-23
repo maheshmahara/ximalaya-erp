@@ -1,240 +1,288 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+/**
+ * Master dashboard: the whole business as a board. One column per topic (sourcing, logistics, store,
+ * processing, roastery, packing & sales, control), one glass card per branch with its live number,
+ * the last two weeks, the next-week forecast and what sits there. Refreshes every 15 seconds.
+ */
 import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Spark, fmt } from '@/components/insights/charts';
 
-interface DashboardMetrics {
-  procurement: {
-    total_cherry_intake_kg: number;
-    intake_by_district: Record<string, number>;
-    grade_a_percentage: number;
-    average_brix: number;
-    eight_hour_cutoff_compliance_pct: number;
-    active_farmers_count: number;
-  };
-  financials: {
-    currency: string;
-    total_procurement_expenditure: number;
-    disbursed_payouts: number;
-    pending_sync_liabilities: number;
-    average_price_per_kg: number;
-    grade_a_premiums_paid: number;
-  };
-  warehouse_mass_balance: {
-    fresh_cherry_kg: number;
-    wet_parchment_kg: number;
-    dry_parchment_kg: number;
-    milled_green_beans_kg: number;
-    roasted_whole_beans_kg: number;
-    packaged_drip_boxes: number;
-  };
-  eudr_compliance: {
-    total_plots_monitored: number;
-    total_registered_hectares: number;
-    deforestation_pass_rate: number;
-    benchmark_date: string;
-    regulation_status: string;
-  };
+interface Item {
+  code: string;
+  title: string;
+  sub: string;
+  kg: number | null;
+  warn: string | null;
+  units?: number;
+}
+interface Branch {
+  key: string;
+  title: string;
+  value: number;
+  unit: string;
+  sub: string;
+  tone: string;
+  items: Item[];
+  count: number;
+  href: string;
+  spark: string | null;
+  alert: number;
+}
+interface Topic {
+  key: string;
+  title: string;
+  hint: string;
+  tone: string;
+  branches: Branch[];
+}
+interface Board {
+  as_of: string;
+  topics: Topic[];
+  sparks: Record<string, number[]>;
+  attention: number;
+}
+interface Fc {
+  series: { key: string; unit: string; kind: string; summary: Record<string, number | null> }[];
+  insights: Record<string, number | string | null>;
 }
 
-export default function ExecutiveDashboardPage() {
-  const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
+const TONE: Record<string, string> = {
+  gold: '#d49c3d',
+  honey: '#e0a020',
+  teal: '#2bb3a0',
+  green: '#3fae6a',
+  roast: '#c4703c',
+  red: '#e0645c',
+  grey: '#a39a90',
+};
+const REFRESH = 15000;
 
+function useCountUp(v: number) {
+  const [shown, setShown] = useState(v);
+  const prev = useRef(v);
   useEffect(() => {
-    fetch('http://localhost:8000/analytics/dashboard')
-      .then((res) => res.json())
-      .then((data) => setMetrics(data))
-      .catch((err) => console.error('Failed to load dashboard metrics', err));
+    const from = prev.current;
+    prev.current = v;
+    if (from === v) return;
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setShown(v);
+      return;
+    }
+    const t0 = performance.now();
+    let raf = 0;
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / 700);
+      setShown(from + (v - from) * (1 - Math.pow(1 - k, 3)));
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [v]);
+  return shown;
+}
+
+function BranchCard({ b, spark, fc, open, onOpen }: { b: Branch; spark?: number[]; fc?: Fc['series'][number]; open: boolean; onOpen: () => void }) {
+  const v = useCountUp(b.value);
+  const [flash, setFlash] = useState(false);
+  const last = useRef(b.value);
+  useEffect(() => {
+    if (last.current !== b.value) {
+      setFlash(true);
+      const t = setTimeout(() => setFlash(false), 1200);
+      last.current = b.value;
+      return () => clearTimeout(t);
+    }
+  }, [b.value]);
+  const color = TONE[b.tone] ?? TONE.gold;
+  const s = fc?.summary;
+  const next = fc ? (fc.kind === 'sum' ? s?.next_7 : s?.in_7) : null;
+  const ch = s?.change_pct;
+  return (
+    <article className={`aglass relative overflow-hidden rounded-2xl transition ${flash ? 'ring-2 ring-[#d49c3d]/70' : ''} ${open ? 'aglass-strong' : ''}`}>
+      <span className="absolute inset-x-0 top-0 h-[3px]" style={{ background: color }} aria-hidden />
+      <button type="button" onClick={onOpen} aria-expanded={open} className="block w-full px-4 pb-3 pt-3.5 text-left">
+        <div className="flex items-center gap-2">
+          <h3 className="flex-1 truncate text-[13px] font-semibold uppercase tracking-[0.12em] text-[#ece7df]/75">{b.title}</h3>
+          {b.alert > 0 && (
+            <span className="rounded-full bg-[#e0645c]/25 px-2 py-0.5 text-[11px] font-semibold text-[#ffb3ad]" title="needs attention">
+              {b.alert}
+            </span>
+          )}
+        </div>
+        <div className="mt-1 flex items-end justify-between gap-2">
+          <div className="min-w-0">
+            <div className="tabular font-display text-[30px] leading-none text-white">
+              {b.unit === 'रु' ? fmt(v, 'रु') : fmt(v)}
+              {b.unit !== 'रु' && <span className="ml-1.5 text-sm font-normal text-[#ece7df]/60">{b.unit}</span>}
+            </div>
+            <div className="mt-1 truncate text-xs text-[#ece7df]/65">{b.sub}</div>
+          </div>
+          {spark && <Spark values={spark} color={color} w={96} h={32} />}
+        </div>
+        {fc && next != null && (
+          <div className="mt-2 flex items-center gap-2 rounded-lg bg-black/20 px-2.5 py-1.5 text-[11px] text-[#ece7df]/75">
+            <span aria-hidden>◷</span>
+            <span className="flex-1 truncate">
+              {fc.kind === 'sum' ? 'Next 7 days' : 'In 7 days'}: <b className="text-white">{fmt(next, fc.unit)}</b>
+            </span>
+            {ch != null && (
+              <span className={ch >= 0 ? 'text-[#7fd6a0]' : 'text-[#ffb3ad]'}>
+                {ch >= 0 ? '▲' : '▼'} {Math.abs(ch).toFixed(0)} %
+              </span>
+            )}
+          </div>
+        )}
+      </button>
+      {b.items.length > 0 && (
+        <ul className={`space-y-1 px-3 pb-3 ${open ? '' : 'max-h-[118px] overflow-hidden'}`}>
+          {(open ? b.items : b.items.slice(0, 3)).map((i, n) => (
+            <li key={`${i.code}${n}`} className="flex items-center gap-2 rounded-lg bg-white/[0.06] px-2.5 py-1.5">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[12px] font-semibold text-white">
+                  {i.code} <span className="font-normal text-[#ece7df]/70">· {i.title}</span>
+                </span>
+                {(i.warn || i.sub) && <span className={`block truncate text-[11px] ${i.warn ? 'text-[#ffcf8a]' : 'text-[#ece7df]/55'}`}>{i.warn ?? i.sub}</span>}
+              </span>
+              {i.kg != null && <span className="tabular shrink-0 text-[11px] text-[#ece7df]/75">{fmt(i.kg, 'kg')}</span>}
+              {i.units != null && <span className="tabular shrink-0 text-[11px] text-[#ece7df]/75">{i.units} packs</span>}
+            </li>
+          ))}
+          {!open && b.count > 3 && <li className="px-2 text-[11px] text-[#ece7df]/50">+ {b.count - 3} more</li>}
+        </ul>
+      )}
+      {open && (
+        <div className="border-t border-white/10 px-4 py-2.5">
+          <Link href={b.href} className="text-xs font-semibold text-[#f3c97a] hover:underline">
+            Open {b.title.toLowerCase()} ›
+          </Link>
+        </div>
+      )}
+    </article>
+  );
+}
+
+export default function MasterDashboard() {
+  const [board, setBoard] = useState<Board | null>(null);
+  const [fc, setFc] = useState<Fc | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [ago, setAgo] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const stamp = useRef(Date.now());
+
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch('/api/procurement/insights/board', { cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      setBoard(await r.json());
+      stamp.current = Date.now();
+      setErr(null);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not load');
+    }
   }, []);
+  const loadFc = useCallback(async () => {
+    try {
+      const r = await fetch('/api/procurement/insights/forecast?days=90&horizon=14', { cache: 'no-store' });
+      if (r.ok) setFc(await r.json());
+    } catch {
+      /* keep the last forecast */
+    }
+  }, []);
+  useEffect(() => {
+    load();
+    loadFc();
+    const a = setInterval(() => !paused && document.visibilityState === 'visible' && load(), REFRESH);
+    const b = setInterval(() => !paused && loadFc(), 300000);
+    const c = setInterval(() => setAgo(Math.round((Date.now() - stamp.current) / 1000)), 1000);
+    return () => {
+      clearInterval(a);
+      clearInterval(b);
+      clearInterval(c);
+    };
+  }, [load, loadFc, paused]);
 
-  if (!metrics) {
-    return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-500 font-mono text-sm">
-        Aggregating vertical ERP telemetry...
-      </div>
-    );
-  }
-
-  const { procurement, financials, warehouse_mass_balance, eudr_compliance } = metrics;
+  const fcBy = new Map((fc?.series ?? []).map((s) => [s.key, s]));
+  const ins = fc?.insights;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-6 lg:p-10 font-sans">
-      <div className="max-w-7xl mx-auto space-y-8">
-        {/* Navigation & Header */}
-        <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-6">
-          <div>
-            <div className="flex items-center space-x-2 text-xs font-mono text-sky-400 mb-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>LIVE TELEMETRY COCKPIT</span>
-            </div>
-            <h1 className="text-3xl font-black text-white tracking-tight">Ximalaya Operations Executive</h1>
-            <p className="text-sm text-slate-400">
-              Vertically integrated estate telemetry across Gulmi & Palpa cooperatives
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Link
-              href="/intake/mobile"
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all"
-            >
-              Field Intake PWA
-            </Link>
-            <Link
-              href="/traceability/map"
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all"
-            >
-              Cadastral Map
-            </Link>
-            <Link
-              href="/batches/PK-2083-0459/audit"
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white transition-all shadow-lg"
-            >
-              Batch Audit
-            </Link>
-          </div>
-        </header>
-
-        {/* 1. Core KPIs Row */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-5 rounded-3xl bg-slate-900/60 border border-slate-800 backdrop-blur-md">
-            <span className="text-xs font-mono text-slate-500 block uppercase">Total Cherry Received</span>
-            <div className="text-2xl font-black text-white mt-1">
-              {(procurement.total_cherry_intake_kg / 1000).toFixed(1)} MT
-            </div>
-            <div className="text-xs text-emerald-400 mt-2 font-mono">
-              {procurement.active_farmers_count} Smallholders Active
-            </div>
-          </div>
-
-          <div className="p-5 rounded-3xl bg-slate-900/60 border border-slate-800 backdrop-blur-md">
-            <span className="text-xs font-mono text-slate-500 block uppercase">Farmer Liabilities (NPR)</span>
-            <div className="text-2xl font-black text-white mt-1">
-              Rs {(financials.total_procurement_expenditure / 100000).toFixed(2)} Lakh
-            </div>
-            <div className="text-xs text-sky-400 mt-2 font-mono">
-              Rs {(financials.disbursed_payouts / 100000).toFixed(2)} Lakh Disbursed (91.7%)
-            </div>
-          </div>
-
-          <div className="p-5 rounded-3xl bg-slate-900/60 border border-slate-800 backdrop-blur-md">
-            <span className="text-xs font-mono text-slate-500 block uppercase">Quality Grade A Ratio</span>
-            <div className="text-2xl font-black text-emerald-400 mt-1">
-              {procurement.grade_a_percentage}%
-            </div>
-            <div className="text-xs text-slate-400 mt-2 font-mono">
-              Avg Brix: {procurement.average_brix}°Bx (+Rs 8/kg)
-            </div>
-          </div>
-
-          <div className="p-5 rounded-3xl bg-slate-900/60 border border-slate-800 backdrop-blur-md">
-            <span className="text-xs font-mono text-slate-500 block uppercase">EUDR Compliance</span>
-            <div className="text-2xl font-black text-white mt-1">
-              {eudr_compliance.deforestation_pass_rate}% Pass
-            </div>
-            <div className="text-xs text-emerald-400 mt-2 font-mono">
-              {eudr_compliance.total_registered_hectares} Ha Audited (Zero-Deforest)
-            </div>
-          </div>
-        </section>
-
-        {/* 2. Mass-Balance Warehouse Stock Balance */}
-        <section className="p-6 rounded-3xl bg-slate-900/60 border border-slate-800 backdrop-blur-md space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+    <div className="admin-stage min-h-screen">
+      <div className="mx-auto max-w-[1800px] px-4 py-5 sm:px-6">
+        <header className="aglass-strong relative overflow-hidden rounded-3xl px-6 py-5">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/ximalaya-mark.png" alt="" aria-hidden className="pointer-events-none absolute -bottom-10 -right-8 w-72 opacity-[0.12]" />
+          <div className="relative flex flex-wrap items-end justify-between gap-4">
             <div>
-              <h2 className="text-base font-bold text-white uppercase tracking-wider">
-                Multi-State Warehouse Mass-Balance
-              </h2>
-              <p className="text-xs text-slate-400">
-                Live inventory tracking across physical transformation stages
+              <div className="text-[11px] uppercase tracking-[0.22em] text-[#ece7df]/60">Ximalaya · the whole business</div>
+              <h1 className="gold-text mt-1 font-display text-4xl">Master dashboard</h1>
+              <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[#ece7df]/75">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className={`h-2 w-2 rounded-full ${err ? 'bg-[#e0645c]' : paused ? 'bg-[#a39a90]' : 'dfd-pulse bg-[#3fae6a]'}`} />
+                  {err ? `Offline (${err})` : paused ? 'Paused' : `Live · updated ${ago < 5 ? 'just now' : `${ago} s ago`}`}
+                </span>
+                {board && <span>{board.attention} things need attention</span>}
               </p>
             </div>
-            <span className="text-xs font-mono px-3 py-1 rounded-full bg-slate-800 text-sky-400 border border-slate-700 w-fit">
-              FIFO Conversion Mode
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 pt-2 font-mono text-xs">
-            <div className="p-4 rounded-2xl bg-slate-800/40 border border-slate-800">
-              <span className="text-slate-500 block text-[11px]">1. Fresh Cherry</span>
-              <span className="text-lg font-bold text-slate-100">{warehouse_mass_balance.fresh_cherry_kg} kg</span>
-              <span className="block text-[10px] text-slate-500 mt-1">65% Moisture</span>
-            </div>
-            <div className="p-4 rounded-2xl bg-slate-800/40 border border-slate-800">
-              <span className="text-slate-500 block text-[11px]">2. Wet Parchment</span>
-              <span className="text-lg font-bold text-slate-100">{warehouse_mass_balance.wet_parchment_kg} kg</span>
-              <span className="block text-[10px] text-amber-500 mt-1">Drying Beds</span>
-            </div>
-            <div className="p-4 rounded-2xl bg-slate-800/40 border border-slate-800">
-              <span className="text-slate-500 block text-[11px]">3. Dry Parchment</span>
-              <span className="text-lg font-bold text-slate-100">{warehouse_mass_balance.dry_parchment_kg} kg</span>
-              <span className="block text-[10px] text-sky-400 mt-1">10.8% Moisture</span>
-            </div>
-            <div className="p-4 rounded-2xl bg-slate-800/40 border border-slate-800">
-              <span className="text-slate-500 block text-[11px]">4. Green Bean</span>
-              <span className="text-lg font-bold text-slate-100">{warehouse_mass_balance.milled_green_beans_kg} kg</span>
-              <span className="block text-[10px] text-emerald-400 mt-1">Hulled Grade 1</span>
-            </div>
-            <div className="p-4 rounded-2xl bg-slate-800/40 border border-slate-800">
-              <span className="text-slate-500 block text-[11px]">5. Roasted Bean</span>
-              <span className="text-lg font-bold text-slate-100">{warehouse_mass_balance.roasted_whole_beans_kg} kg</span>
-              <span className="block text-[10px] text-rose-400 mt-1">15% Shrinkage</span>
-            </div>
-            <div className="p-4 rounded-2xl bg-slate-800/40 border border-slate-800">
-              <span className="text-slate-500 block text-[11px]">6. Boxed Drips</span>
-              <span className="text-lg font-bold text-sky-400">{warehouse_mass_balance.packaged_drip_boxes}</span>
-              <span className="block text-[10px] text-slate-500 mt-1">Nitro Sealed</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => setPaused((p) => !p)} className="min-h-11 rounded-xl border border-white/20 bg-white/5 px-4 text-sm text-[#ece7df]">
+                {paused ? 'Resume live' : 'Pause'}
+              </button>
+              <Link href="/analytics/overview" className="gold-fill inline-flex min-h-11 items-center rounded-xl px-4 text-sm font-semibold">
+                Analytics & forecasts
+              </Link>
+              <Link href="/workspace" className="inline-flex min-h-11 items-center rounded-xl border border-white/20 bg-white/5 px-4 text-sm text-[#ece7df]">
+                Workspace
+              </Link>
             </div>
           </div>
-        </section>
-
-        {/* 3. District Intake Velocity & Pulping Countdown Compliance */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="p-6 rounded-3xl bg-slate-900/60 border border-slate-800 backdrop-blur-md space-y-4">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">
-              District Intake Distribution
-            </h2>
-            <div className="space-y-3">
-              <div>
-                <div className="flex justify-between text-xs font-mono mb-1">
-                  <span>Gulmi (Ruru Eco-Station)</span>
-                  <span className="font-bold">{procurement.intake_by_district.Gulmi.toLocaleString()} kg (58.4%)</span>
+          {ins && (
+            <div className="relative mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">
+              {[
+                ['Bought this season', fmt(ins.season_bought_kg as number, 'kg'), `since ${new Date(String(ins.season_from)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`],
+                ['Owed to farmers', fmt(ins.unpaid_npr as number, 'रु'), `forecast to pay next 7 days ${fmt(ins.payments_next_7_npr as number, 'रु')}`],
+                ['Green coffee cover', ins.green_days_cover != null ? `${Math.round(ins.green_days_cover as number)} days` : '—', `${fmt(ins.green_stock_kg as number, 'kg')} at ${fmt(ins.green_need_per_day_kg as number, 'kg')}/day roasting`],
+                ['Packs in stock', String(ins.packs_in_stock), `roast loss ${ins.roast_loss_pct} %`],
+              ].map(([t, v, s]) => (
+                <div key={t} className="rounded-2xl border border-white/10 bg-black/20 px-4 py-3">
+                  <div className="text-[11px] uppercase tracking-[0.14em] text-[#ece7df]/60">{t}</div>
+                  <div className="tabular font-display text-2xl text-white">{v}</div>
+                  <div className="truncate text-[11px] text-[#ece7df]/55">{s}</div>
                 </div>
-                <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden">
-                  <div className="bg-sky-500 h-2.5 rounded-full" style={{ width: '58.4%' }} />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex justify-between text-xs font-mono mb-1">
-                  <span>Palpa (Tansen Collection Hub)</span>
-                  <span className="font-bold">{procurement.intake_by_district.Palpa.toLocaleString()} kg (41.6%)</span>
-                </div>
-                <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden">
-                  <div className="bg-indigo-500 h-2.5 rounded-full" style={{ width: '41.6%' }} />
-                </div>
-              </div>
+              ))}
             </div>
-          </div>
+          )}
+        </header>
 
-          <div className="p-6 rounded-3xl bg-slate-900/60 border border-slate-800 backdrop-blur-md space-y-4">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">
-              Regulatory & Fermentation Sentinels
-            </h2>
-            <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-              <div className="p-4 rounded-2xl bg-slate-800/40 border border-slate-800">
-                <span className="text-slate-500 block text-[11px]">8h Harvest Cutoff</span>
-                <span className="text-lg font-bold text-emerald-400">{procurement.eight_hour_cutoff_compliance_pct}%</span>
-                <span className="block text-[10px] text-slate-500 mt-1">Zero Ferment Rot</span>
-              </div>
-              <div className="p-4 rounded-2xl bg-slate-800/40 border border-slate-800">
-                <span className="text-slate-500 block text-[11px]">Deforestation Cutoff</span>
-                <span className="text-lg font-bold text-emerald-400">PASSED</span>
-                <span className="block text-[10px] text-slate-500 mt-1">{eudr_compliance.benchmark_date}</span>
-              </div>
-            </div>
+        {!board ? (
+          <p className="mt-8 text-center text-sm text-[#ece7df]/70">{err ? `Could not load the dashboard: ${err}` : 'Loading the business…'}</p>
+        ) : (
+          <div className="mt-5 flex snap-x gap-4 overflow-x-auto pb-6">
+            {board.topics.map((t) => (
+              <section key={t.key} aria-label={t.title} className="flex w-[300px] shrink-0 snap-start flex-col gap-3">
+                <header className="aglass flex items-center gap-3 rounded-2xl px-4 py-3">
+                  <span className="h-8 w-1.5 rounded-full" style={{ background: TONE[t.tone] }} aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <h2 className="font-display text-xl text-white">{t.title}</h2>
+                    <p className="truncate text-xs text-[#ece7df]/60">{t.hint}</p>
+                  </div>
+                  <span className="tabular rounded-full bg-white/10 px-2 py-0.5 text-xs text-[#ece7df]/80">{t.branches.length}</span>
+                </header>
+                {t.branches.map((b) => (
+                  <BranchCard
+                    key={b.key}
+                    b={b}
+                    spark={b.spark ? board.sparks[b.spark] : undefined}
+                    fc={b.spark ? fcBy.get(b.spark) : undefined}
+                    open={open === b.key}
+                    onOpen={() => setOpen(open === b.key ? null : b.key)}
+                  />
+                ))}
+              </section>
+            ))}
           </div>
-        </section>
+        )}
       </div>
     </div>
   );

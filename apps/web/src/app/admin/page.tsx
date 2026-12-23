@@ -985,7 +985,7 @@ function PricesTab() {
   if (!s || !lim || !gr || !tax || !rl || !yl || !ap) return <Card>Loading…</Card>;
   const hist = s.history;
   const LEVELS = ['LIGHT', 'MEDIUM_LIGHT', 'MEDIUM', 'MEDIUM_DARK', 'DARK'];
-  const GL: Record<string, string> = { SCREEN_18: 'Screen 18+', SCREEN_16: 'Screen 16–17', SCREEN_14: 'Screen 14–15', SCREEN_LOW: 'Below 14', REJECT: 'Rejects', HUSK: 'Husk', PARCHMENT: 'Parchment', DRY_CHERRY: 'Dry cherry', PULP: 'Pulp' };
+  const GL: Record<string, string> = { SCREEN_17: 'Screen 17', SCREEN_16: 'Screen 16', SCREEN_15: 'Screen 15', SCREEN_18: 'Screen 18+', SCREEN_14: 'Screen 14–15', SCREEN_LOW: 'Below 14', REJECT: 'Below 15 & rejects', HUSK: 'Husk', PARCHMENT: 'Parchment', DRY_CHERRY: 'Dry cherry', PULP: 'Pulp' };
   async function setPrice(p: string) {
     const e = bEdit[p];
     try {
@@ -1255,7 +1255,7 @@ function RecordsTab() {
             <label className="block text-xs text-white/60">
               Grade
               <select value={edit.grade ?? ''} onChange={(e) => setEdit({ ...edit, grade: e.target.value })} className="ainput mt-1 h-11 w-full rounded-xl px-3 text-sm">
-                {(edit.type === 'lot' ? ['GRADE_A', 'GRADE_B', 'GRADE_C', 'UNGRADED', 'BULK'] : ['', 'SCREEN_18', 'SCREEN_16', 'SCREEN_14', 'SCREEN_LOW', 'REJECT']).map((g) => (
+                {(edit.type === 'lot' ? ['GRADE_A', 'GRADE_B', 'GRADE_C', 'UNGRADED', 'BULK'] : ['', 'SCREEN_17', 'SCREEN_16', 'SCREEN_15', 'REJECT']).map((g) => (
                   <option key={g} value={g}>
                     {g ? g.replace('_', ' ').toLowerCase() : '—'}
                   </option>

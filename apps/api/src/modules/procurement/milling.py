@@ -4,7 +4,7 @@ DRY run (hulling)  parchment / dry cherry
     issue from store -> CHECK: weigh + moisture (3+ readings)
         <= 11 %  -> READY (hull now)
         >  11 %  -> DRYING -> drying checks until <= 11 % -> READY
-    -> finish: weigh every output (screen 18+, 16-17, 14-15, below 14, rejects, husk)
+    -> finish: weigh every output (screen 17, 16, 15, below 15 & rejects, husk)
        -> green bean batches back to the Central store, yield % recorded.
 
 WET run  red cherry, method washed / natural / honey / anaerobic
@@ -40,10 +40,11 @@ MIN_READINGS = 3
 DRY_INPUTS = ("PARCHMENT", "DRY_CHERRY")
 WET_INPUTS = ("RED_CHERRY",)
 METHODS = ("WASHED", "NATURAL", "HONEY", "ANAEROBIC")
-GREEN_GRADES = ("SCREEN_18", "SCREEN_16", "SCREEN_14", "SCREEN_LOW", "REJECT")
+GREEN_GRADES = ("SCREEN_17", "SCREEN_16", "SCREEN_15", "REJECT")  # graded on screens 17, 16 and 15 only
 GRADE_LABEL = {
-    "SCREEN_18": "Screen 18+", "SCREEN_16": "Screen 16–17", "SCREEN_14": "Screen 14–15", "SCREEN_LOW": "Below 14",
-    "REJECT": "Rejects", "HUSK": "Husk", "PARCHMENT": "Parchment", "DRY_CHERRY": "Dry cherry", "PULP": "Pulp & skin",
+    "SCREEN_17": "Screen 17", "SCREEN_16": "Screen 16", "SCREEN_15": "Screen 15", "REJECT": "Below 15 & rejects",
+    # older runs, graded before screens 15-17 only
+    "SCREEN_18": "Screen 18+", "SCREEN_14": "Screen 14–15", "SCREEN_LOW": "Below 14", "HUSK": "Husk", "PARCHMENT": "Parchment", "DRY_CHERRY": "Dry cherry", "PULP": "Pulp & skin",
 }
 # what each output grade is stored as
 OUTPUT_PRODUCT = {g: "GREEN_BEANS" for g in GREEN_GRADES} | {"PARCHMENT": "PARCHMENT", "DRY_CHERRY": "DRY_CHERRY"}
@@ -279,7 +280,7 @@ async def check(code: str, body: Check, db: AsyncSession = Depends(get_db_sessio
 # ------------------------------------------------------------------ finish: outputs back to the store
 
 class OutputIn(BaseModel):
-    grade: Literal["SCREEN_18", "SCREEN_16", "SCREEN_14", "SCREEN_LOW", "REJECT", "HUSK", "PARCHMENT", "DRY_CHERRY", "PULP"]
+    grade: Literal["SCREEN_17", "SCREEN_16", "SCREEN_15", "REJECT", "HUSK", "PARCHMENT", "DRY_CHERRY", "PULP"]
     kg: Decimal = Field(..., ge=0)
 
 

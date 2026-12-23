@@ -110,7 +110,7 @@ const LEVEL: Record<string, { label: string; color: string }> = {
   MEDIUM_DARK: { label: 'Medium-dark', color: '#5f3a1f' },
   DARK: { label: 'Dark', color: '#3b2414' },
 };
-const GRADE: Record<string, string> = { SCREEN_18: 'Screen 18+', SCREEN_16: 'Screen 16–17', SCREEN_14: 'Screen 14–15', SCREEN_LOW: 'Below 14', REJECT: 'Rejects' };
+const GRADE: Record<string, string> = { SCREEN_17: 'Screen 17', SCREEN_16: 'Screen 16', SCREEN_15: 'Screen 15', SCREEN_18: 'Screen 18+', SCREEN_14: 'Screen 14–15', SCREEN_LOW: 'Below 14', REJECT: 'Below 15 & rejects' };
 const METHOD: Record<string, string> = { WASHED: 'Washed', NATURAL: 'Natural', HONEY: 'Honey', ANAEROBIC: 'Anaerobic' };
 const kg = (n: number | null | undefined, d = 2) => (n == null ? '–' : `${n.toLocaleString('en-IN', { maximumFractionDigits: d })} kg`);
 const when = (s: string) => new Date(s).toLocaleString('en-GB', { timeZone: 'Asia/Kathmandu', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });

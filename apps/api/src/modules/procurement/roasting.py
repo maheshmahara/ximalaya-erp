@@ -144,7 +144,7 @@ async def overview(db: AsyncSession = Depends(get_db_session)):
         LEFT JOIN store_positions p ON p.id = b.position_id
         LEFT JOIN mill_runs mr ON mr.id = b.mill_run_id
         WHERE b.location_id = :l AND b.status = 'IN_STOCK' AND b.product = 'GREEN_BEANS' AND b.kg > 0
-        ORDER BY array_position(ARRAY['SCREEN_18','SCREEN_16','SCREEN_14','SCREEN_LOW','REJECT']::varchar[], b.grade) NULLS LAST, b.created_at
+        ORDER BY array_position(ARRAY['SCREEN_17','SCREEN_18','SCREEN_16','SCREEN_15','SCREEN_14','SCREEN_LOW','REJECT']::varchar[], b.grade) NULLS LAST, b.created_at
     """), {"l": store})).mappings().all()
     roasts = (await db.execute(text("""
         SELECT r.*, (SELECT string_agg(b.code, ', ' ORDER BY b.code) FROM roast_inputs i JOIN stock_batches b ON b.id = i.batch_id

@@ -548,6 +548,8 @@ def _check(key: str, v: Any):
                 raise HTTPException(status_code=422, detail=f"Unknown process {k2}.")
             total = 0
             for g, share in split.items():
+                if g not in DEFAULTS["yields"][k2]:
+                    raise HTTPException(status_code=422, detail=f"{k2}: {g} is not an output any more (screens 17, 16, 15 only).")
                 num(share, 0, 1, f"{k2} {g}")
                 total += share
             if total > 1.0001:

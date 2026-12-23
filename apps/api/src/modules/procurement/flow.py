@@ -271,7 +271,7 @@ STAGE_OF_PRODUCT = {"RED_CHERRY": "raw", "DRY_CHERRY": "raw", "PARCHMENT": "raw"
 
 
 def nice(v):
-    """SCREEN_18 -> Screen 18, MEDIUM_LIGHT -> Medium light"""
+    """SCREEN_17 -> Screen 17, MEDIUM_LIGHT -> Medium light"""
     return str(v).replace("_", " ").capitalize() if v else v
 
 PNAME = {"RED_CHERRY": "red cherry", "DRY_CHERRY": "dry cherry", "PARCHMENT": "parchment", "GREEN_BEANS": "green beans",
@@ -563,8 +563,8 @@ LEVEL_LOSS = {"LIGHT": 13.0, "MEDIUM_LIGHT": 14.5, "MEDIUM": 15.5, "MEDIUM_DARK"
 LEVEL_USE = {"LIGHT": "FILTER", "MEDIUM_LIGHT": "FILTER", "MEDIUM": "OMNI", "MEDIUM_DARK": "ESPRESSO", "DARK": "ESPRESSO"}
 # typical share of the input that comes out as each grade, used until there is history to learn from
 DEFAULT_SPLIT = {
-    ("DRY", "PARCHMENT"): {"SCREEN_18": 0.24, "SCREEN_16": 0.27, "SCREEN_14": 0.15, "SCREEN_LOW": 0.06, "REJECT": 0.04, "HUSK": 0.20},
-    ("DRY", "DRY_CHERRY"): {"SCREEN_18": 0.13, "SCREEN_16": 0.16, "SCREEN_14": 0.10, "SCREEN_LOW": 0.04, "REJECT": 0.03, "HUSK": 0.50},
+    ("DRY", "PARCHMENT"): {"SCREEN_17": 0.30, "SCREEN_16": 0.24, "SCREEN_15": 0.18, "REJECT": 0.08, "HUSK": 0.20},
+    ("DRY", "DRY_CHERRY"): {"SCREEN_17": 0.16, "SCREEN_16": 0.13, "SCREEN_15": 0.12, "REJECT": 0.09, "HUSK": 0.50},
     ("WET", "WASHED"): {"PARCHMENT": 0.20, "PULP": 0.42},
     ("WET", "HONEY"): {"PARCHMENT": 0.22, "PULP": 0.40},
     ("WET", "ANAEROBIC"): {"PARCHMENT": 0.20, "PULP": 0.42},
@@ -751,7 +751,12 @@ async def work(db: AsyncSession = Depends(get_db_session)):
                 WHERE x.status = 'DONE' AND x.kind = :k AND x.product_in = :p AND COALESCE(x.method, '') = COALESCE(CAST(:m AS text), '')
             """, {"k": r["kind"], "p": r["product_in"], "m": r["method"]})).scalar()
             if hist and ins:
-                split = {h["grade"]: float(h["kg"]) / float(ins) for h in hist}
+                # older runs were graded 18+ / 16-17 / 14-15 / below 14: fold them into today's 17 / 16 / 15 / rejects
+                old = {"SCREEN_18": "SCREEN_17", "SCREEN_14": "SCREEN_15", "SCREEN_LOW": "REJECT"}
+                split = {}
+                for h in hist:
+                    g = old.get(h["grade"], h["grade"])
+                    split[g] = split.get(g, 0.0) + float(h["kg"]) / float(ins)
                 learned = True
             else:
                 split = yields_f.get(f"{key[0]}:{key[1]}") or DEFAULT_SPLIT.get(key, {})
@@ -772,7 +777,7 @@ async def work(db: AsyncSession = Depends(get_db_session)):
         SELECT b.code, b.kg, b.grade, b.process_method, b.created_at AS t, loc.name AS loc, p.label AS pos
         FROM stock_batches b LEFT JOIN stock_locations loc ON loc.id = b.location_id LEFT JOIN store_positions p ON p.id = b.position_id
         WHERE b.status = 'IN_STOCK' AND b.product = 'GREEN_BEANS' AND b.kg >= 0.1 AND COALESCE(b.grade, '') <> 'REJECT'
-        ORDER BY array_position(ARRAY['SCREEN_18','SCREEN_16','SCREEN_14','SCREEN_LOW','REJECT'], b.grade::text), b.created_at
+        ORDER BY array_position(ARRAY['SCREEN_17','SCREEN_18','SCREEN_16','SCREEN_15','SCREEN_14','SCREEN_LOW','REJECT'], b.grade::text), b.created_at
     """)).mappings().all()
     level = (lastr or {}).get("level") or "MEDIUM"
     for b in green:

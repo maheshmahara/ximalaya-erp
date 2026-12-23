@@ -25,7 +25,8 @@ GRINDS = {"WHOLE": "Whole bean", "ESPRESSO": "Ground for espresso", "FILTER": "G
 SHELF_DAYS = {"WHOLE": 180, "GROUND": 90}   # best before, from the roast date
 LEVELS = {"LIGHT": "Light", "MEDIUM_LIGHT": "Medium-light", "MEDIUM": "Medium", "MEDIUM_DARK": "Medium-dark", "DARK": "Dark"}
 METHODS = {"WASHED": "Washed", "NATURAL": "Natural", "HONEY": "Honey", "ANAEROBIC": "Anaerobic"}
-SCREENS = {"SCREEN_18": "Screen 18+", "SCREEN_16": "Screen 16–17", "SCREEN_14": "Screen 14–15", "SCREEN_LOW": "Below screen 14", "REJECT": "Rejects"}
+SCREENS = {"SCREEN_17": "Screen 17", "SCREEN_16": "Screen 16", "SCREEN_15": "Screen 15", "REJECT": "Below 15 & rejects",
+           "SCREEN_18": "Screen 18+", "SCREEN_14": "Screen 14–15", "SCREEN_LOW": "Below screen 14"}  # last three: older runs
 USES = {"FILTER": "Filter", "ESPRESSO": "Espresso", "OMNI": "Filter & espresso", "DRIP_BAG": "Drip bags", "BLEND": "Blend"}
 
 ROASTED_SQL = """

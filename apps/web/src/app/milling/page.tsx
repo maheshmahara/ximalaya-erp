@@ -91,11 +91,14 @@ const METHODS: { value: string; label: string; out: string; hint: string }[] = [
 ];
 // outputs: screen grades on one green ramp (bigger bean = deeper), rejects grey, husk/pulp tan
 const OUT: Record<string, { label: string; color: string; hint?: string }> = {
+  SCREEN_17: { label: 'Screen 17', color: '#1f5e3c', hint: '≥ 6.75 mm (17 and up)' },
+  SCREEN_16: { label: 'Screen 16', color: '#2e8b57', hint: '6.35–6.75 mm' },
+  SCREEN_15: { label: 'Screen 15', color: '#62ad80', hint: '5.95–6.35 mm' },
+  REJECT: { label: 'Below 15 & rejects', color: '#8f8a82', hint: 'Under 5.95 mm, broken, black, sour, insect' },
+  // older runs, graded before screens 15–17 only
   SCREEN_18: { label: 'Screen 18+', color: '#1f5e3c', hint: '≥ 7.1 mm' },
-  SCREEN_16: { label: 'Screen 16–17', color: '#2e8b57', hint: '6.3–7.1 mm' },
   SCREEN_14: { label: 'Screen 14–15', color: '#62ad80', hint: '5.6–6.3 mm' },
   SCREEN_LOW: { label: 'Below 14', color: '#a7d3b6', hint: '< 5.6 mm' },
-  REJECT: { label: 'Rejects', color: '#8f8a82', hint: 'Broken, black, sour, insect' },
   HUSK: { label: 'Husk', color: '#c9a46a', hint: 'Not stocked' },
   PARCHMENT: { label: 'Parchment', color: '#e0a020' },
   DRY_CHERRY: { label: 'Dry cherry', color: '#257de0' },
@@ -523,7 +526,7 @@ function RunPanel({ code, o, positions, onClose, onChanged }: { code: string; o:
 
   if (!r) return <Sheet title={code} onClose={onClose}>{err ? <p className="text-cherry">{err}</p> : <p className="text-muted">Loading…</p>}</Sheet>;
   const wet = r.kind === 'WET';
-  const grades = wet ? (r.method === 'NATURAL' ? ['DRY_CHERRY', 'PULP'] : ['PARCHMENT', 'PULP']) : ['SCREEN_18', 'SCREEN_16', 'SCREEN_14', 'SCREEN_LOW', 'REJECT', 'HUSK'];
+  const grades = wet ? (r.method === 'NATURAL' ? ['DRY_CHERRY', 'PULP'] : ['PARCHMENT', 'PULP']) : ['SCREEN_17', 'SCREEN_16', 'SCREEN_15', 'REJECT', 'HUSK'];
   const base = r.checked_kg ?? r.input_kg;
   const parts = grades.map((g) => ({ grade: g, kg: parseFloat(outs[g]) || 0 }));
   const outTotal = parts.reduce((a, p) => a + p.kg, 0);

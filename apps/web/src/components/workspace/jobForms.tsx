@@ -56,11 +56,13 @@ export const PNAME: Record<string, string> = {
   ROASTED_BEANS: 'Roasted',
 };
 export const GRADE: Record<string, string> = {
+  SCREEN_17: 'Screen 17',
+  SCREEN_16: 'Screen 16',
+  SCREEN_15: 'Screen 15',
   SCREEN_18: 'Screen 18+',
-  SCREEN_16: 'Screen 16–17',
   SCREEN_14: 'Screen 14–15',
   SCREEN_LOW: 'Below 14',
-  REJECT: 'Rejects',
+  REJECT: 'Below 15 & rejects',
   HUSK: 'Husk',
   PARCHMENT: 'Parchment',
   DRY_CHERRY: 'Dry cherry',

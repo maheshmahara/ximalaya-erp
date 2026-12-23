@@ -64,6 +64,14 @@ ROWS = [
 ]
 
 
+# same columns the app fills when a farmer is registered (no phone or altitude in the sheet)
+NEW_FARMER = """
+    INSERT INTO suppliers (entity_id, supplier_code, supplier_type, full_name, phone_number, district, altitude_masl,
+                           payment_method_pref, name_on_bag_consent, created_at)
+    VALUES (:e, :c, 'FARMER', :n, '', 'Gulmi', 0, 'CASH', false, :t) RETURNING id
+"""
+
+
 def say(*a):
     print(*a, flush=True)
 
@@ -96,8 +104,15 @@ async def main():
         already = (await q("SELECT status, code FROM consignments WHERE client_ref = :c", {"c": f"{TAG}-dispatch"})).mappings().first()
         if not already and sum(max(v, 0) for v in room.values()) < float(total):
             sys.exit(f"!! Not enough free store places for {total} kg. Add places in Central store → Edit layout first.")
+        entity = (await q("SELECT id FROM operating_entities WHERE code = 'XCC_PROCUREMENT'")).scalar() \
+            or (await q("SELECT entity_id FROM suppliers WHERE entity_id IS NOT NULL GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1")).scalar()
+        if not entity:
+            sys.exit("!! The procurement company (XCC_PROCUREMENT) is not set up in the database.")
         if DRY_RUN:
-            say("== DRY_RUN=1: checks passed, nothing written.")
+            # try writing one farmer, then take it back, so a missing field shows up here and not half way
+            await q(NEW_FARMER, {"n": "dry-run", "c": "DRYRUN-0001", "e": entity, "t": DAY})
+            await db.rollback()
+            say("== DRY_RUN=1: checks passed (a test farmer could be written), nothing kept.")
             return
 
         if not point:
@@ -106,11 +121,7 @@ async def main():
             """, {"n": PLACE})).scalar()
             await db.commit()
             say(f"   + collection point {PLACE}")
-        # farmers belong to the procurement company, as when they are registered in the app
-        entity = (await q("SELECT id FROM operating_entities WHERE code = 'XCC_PROCUREMENT'")).scalar() \
-            or (await q("SELECT entity_id FROM suppliers WHERE entity_id IS NOT NULL GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1")).scalar()
-        if not entity:
-            sys.exit("!! The procurement company (XCC_PROCUREMENT) is not set up in the database.")
+
 
         # -- farmers and their lots
         lots = []
@@ -118,10 +129,7 @@ async def main():
         for code, name, net, rec, moist, dens in ROWS:
             sid = (await q("SELECT id FROM suppliers WHERE supplier_code = :c", {"c": code})).scalar()
             if not sid:
-                sid = (await q("""
-                    INSERT INTO suppliers (full_name, supplier_code, supplier_type, district, payment_method_pref, entity_id, created_at, active)
-                    VALUES (:n, :c, 'FARMER', 'Gulmi', 'CASH', :e, :t, true) RETURNING id
-                """, {"n": name, "c": code, "e": entity, "t": DAY.replace(hour=9)})).scalar()
+                sid = (await q(NEW_FARMER, {"n": name, "c": code, "e": entity, "t": DAY.replace(hour=9)})).scalar()
                 await db.commit()
             r = await eng.register_cherry_intake(IntakeCreateRequest(
                 idempotency_key=f"{TAG}-{code}",

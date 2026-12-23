@@ -147,6 +147,11 @@ class ProcurementEngine:
             "moisture_readings": json.dumps([float(m) for m in readings]) if readings else None,
         })
         lot_id = result.scalar()
+        dens = [float(d) for d in (req.density_readings or []) if d and d > 0]
+        if dens:
+            await self.db.execute(text("""
+                UPDATE intake_lots SET density_readings = CAST(:r AS jsonb), density_g_per_l = :avg WHERE id = :id
+            """), {"r": json.dumps(dens), "avg": round(sum(dens) / len(dens), 1), "id": lot_id})
         delivery = await self._delivery(req, lot_id, master_lot_code, net_kg, supp_row, now_utc)
         # a rate outside the price board is flagged for the admin; paying it later waits for approval
         await check_rate(self.db, lot_code=master_lot_code, product=req.raw_variety, rate=float(final_rate),

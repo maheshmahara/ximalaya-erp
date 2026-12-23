@@ -78,6 +78,8 @@ class IntakeCreateRequest(BaseModel):
     agreed_rate_npr: Optional[Decimal] = Field(default=None, max_digits=14, decimal_places=2, gt=0, le=100000)
     # M1 meter moisture readings (%), required for dry cherry, parchment and green bean
     moisture_readings: Optional[List[Decimal]] = Field(default=None, max_length=20)
+    # bean density (g/L), several readings; the average is kept with them
+    density_readings: Optional[List[Decimal]] = Field(default=None, max_length=20)
     payment: Optional[IntakePayment] = None
     delivery: Optional[IntakeDelivery] = None
 

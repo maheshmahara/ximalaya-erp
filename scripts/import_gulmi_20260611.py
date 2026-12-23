@@ -106,7 +106,11 @@ async def main():
             """, {"n": PLACE})).scalar()
             await db.commit()
             say(f"   + collection point {PLACE}")
-        entity = (await q("SELECT entity_id FROM suppliers WHERE entity_id IS NOT NULL GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1")).scalar()
+        # farmers belong to the procurement company, as when they are registered in the app
+        entity = (await q("SELECT id FROM operating_entities WHERE code = 'XCC_PROCUREMENT'")).scalar() \
+            or (await q("SELECT entity_id FROM suppliers WHERE entity_id IS NOT NULL GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1")).scalar()
+        if not entity:
+            sys.exit("!! The procurement company (XCC_PROCUREMENT) is not set up in the database.")
 
         # -- farmers and their lots
         lots = []

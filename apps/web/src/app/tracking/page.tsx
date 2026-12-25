@@ -5,6 +5,8 @@
  * Tap a stage to see what is in it; tap anything to see its whole journey (back to the farmers,
  * forward to the bags). Any code works in the search: lot, transfer, batch, mill run, roast, sample, pack.
  */
+import { RoutePopover, useHoverPopover } from '@/components/tracking/routes';
+import { IntakeSheet } from '@/components/tracking/IntakeSheet';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
@@ -229,11 +231,19 @@ function StationBadge({ k, active, warn }: { k: StageKey; active: boolean; warn:
   );
 }
 
-function StationCard({ s, active, onClick }: { s: Stage; active: boolean; onClick: () => void }) {
+type Hover = { show: (k: StageKey, el: HTMLElement, touch?: boolean) => void; hide: () => void };
+
+function StationCard({ s, active, onClick, hover }: { s: Stage; active: boolean; onClick: () => void; hover: Hover }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && hover.show(s.key, e.currentTarget)}
+      onPointerLeave={(e) => e.pointerType === 'mouse' && hover.hide()}
+      onPointerUp={(e) => e.pointerType !== 'mouse' && hover.show(s.key, e.currentTarget, true)}
+      onFocus={(e) => hover.show(s.key, e.currentTarget)}
+      onBlur={() => hover.hide()}
+      aria-haspopup="dialog"
       aria-pressed={active}
       className={`group relative z-10 flex w-full flex-col items-center rounded-2xl px-2 pb-3 pt-1 text-center transition ${active ? '' : 'hover:-translate-y-0.5'}`}
     >
@@ -251,7 +261,7 @@ function StationCard({ s, active, onClick }: { s: Stage; active: boolean; onClic
 }
 
 /** Desktop: a road in two rows (left→right, then back right→left). Phone: one column. */
-function Roadmap({ stages, active, onPick }: { stages: Stage[]; active: StageKey | null; onPick: (k: StageKey) => void }) {
+function Roadmap({ stages, active, onPick, hover }: { stages: Stage[]; active: StageKey | null; onPick: (k: StageKey) => void; hover: Hover }) {
   const top = stages.slice(0, 6);
   const bottom = stages.slice(6, 11).reverse();
   return (
@@ -274,12 +284,12 @@ function Roadmap({ stages, active, onPick }: { stages: Stage[]; active: StageKey
         </svg>
         <div className="relative grid grid-cols-6 gap-2">
           {top.map((s) => (
-            <StationCard key={s.key} s={s} active={active === s.key} onClick={() => onPick(s.key)} />
+            <StationCard key={s.key} s={s} active={active === s.key} onClick={() => onPick(s.key)} hover={hover} />
           ))}
         </div>
         <div className="relative mt-8 grid grid-cols-5 gap-2">
           {bottom.map((s) => (
-            <StationCard key={s.key} s={s} active={active === s.key} onClick={() => onPick(s.key)} />
+            <StationCard key={s.key} s={s} active={active === s.key} onClick={() => onPick(s.key)} hover={hover} />
           ))}
         </div>
       </div>
@@ -287,7 +297,7 @@ function Roadmap({ stages, active, onPick }: { stages: Stage[]; active: StageKey
         <span className="absolute bottom-6 left-[31px] top-6 w-1 rounded-full bg-gradient-to-b from-[#c8453b] via-[#2e8b57] to-[#6b3e1e] opacity-60" aria-hidden />
         {stages.map((s) => (
           <li key={s.key}>
-            <button type="button" onClick={() => onPick(s.key)} className={`relative flex w-full items-center gap-3 rounded-2xl p-1 text-left ${active === s.key ? 'bg-white/70' : ''}`}>
+            <button type="button" onClick={(e) => { onPick(s.key); hover.show(s.key, e.currentTarget, true); }} className={`relative flex w-full items-center gap-3 rounded-2xl p-1 text-left ${active === s.key ? 'bg-white/70' : ''}`}>
               <StationBadge k={s.key} active={active === s.key} warn={s.attention > 0} />
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold text-ink">{s.title}</span>
@@ -551,6 +561,23 @@ export default function TrackingPage() {
   const [active, setActive] = useState<StageKey | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  // where-to-go popover and the step screens it opens
+  const pop = useHoverPopover();
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const [sheet, setSheet] = useState<{ mode: 'store' | 'point'; from: DOMRect | null } | null>(null);
+  const hover: Hover = {
+    show: (k, el, touch) => {
+      setAnchor(el.getBoundingClientRect());
+      pop.show(k, touch ? 0 : 140);
+    },
+    hide: () => pop.hide(),
+  };
+  useEffect(() => {
+    if (!pop.open) return;
+    const off = () => pop.close();
+    window.addEventListener('scroll', off, { passive: true });
+    return () => window.removeEventListener('scroll', off);
+  }, [pop]);
 
   const load = useCallback(() => {
     api<Overview>('/api/procurement/flow/overview')
@@ -645,12 +672,27 @@ export default function TrackingPage() {
 
         {ov && (
           <section className="glass mt-6 rounded-3xl px-4 py-6 sm:px-6">
-            <Roadmap stages={ov.stages} active={active} onPick={pick} />
+            <Roadmap stages={ov.stages} active={active} onPick={pick} hover={hover} />
           </section>
         )}
         {stage && <StageDetail key={stage.key} s={stage} onOpen={open} />}
       </div>
       {code && <JourneySheet code={code} onClose={() => setCode(null)} onOpen={open} />}
+      {ov && pop.open && anchor && (
+        <RoutePopover
+          k={pop.open}
+          title={ov.stages.find((x) => x.key === pop.open)?.title ?? ''}
+          titles={Object.fromEntries(ov.stages.map((x) => [x.key, x.title]))}
+          anchor={anchor}
+          onEnter={pop.keep}
+          onLeave={() => pop.hide()}
+          onScreen={(scr, from) => {
+            pop.close();
+            setSheet({ mode: scr === 'intake-store' ? 'store' : 'point', from });
+          }}
+        />
+      )}
+      {sheet && <IntakeSheet mode={sheet.mode} from={sheet.from} onClose={() => setSheet(null)} onSaved={load} />}
     </div>
   );
 }

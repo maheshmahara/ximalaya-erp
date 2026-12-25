@@ -156,6 +156,11 @@ export default function WorkspacePage() {
   const [stage, setStage] = useState<Stage | 'all'>('all');
   const [open, setOpen] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
+  // opened from the Process roadmap with ?stage=…: start on that step
+  useEffect(() => {
+    const st = new URLSearchParams(window.location.search).get('stage');
+    if (st && st in STEP_NO) setStage(st as Stage);
+  }, []);
   const [flash, setFlash] = useState<{ msg: string; next: string | null } | null>(null);
   const [hl, setHl] = useState<string | null>(null);
   const followCodes = useRef<string[]>([]);

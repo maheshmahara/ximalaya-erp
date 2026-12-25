@@ -551,8 +551,10 @@ export default function FieldIntakePage() {
   const [arriveIn, setArriveIn] = useState(0); // days from today
   // inside the Workspace (an embedded panel): 'point' = at a collection point, 'store' = farmer at the store desk
   const [embed, setEmbed] = useState<null | 'point' | 'store'>(null);
+  const [apple, setApple] = useState(false); // light step-screen look, opened from the Process roadmap
   useEffect(() => {
     if (window.location.pathname.startsWith('/intake/embed')) setEmbed(new URLSearchParams(window.location.search).get('mode') === 'store' ? 'store' : 'point');
+    setApple(new URLSearchParams(window.location.search).get('theme') === 'apple');
   }, []);
 
   const net = Math.max(0, r(gross - tare, 3));
@@ -858,7 +860,7 @@ export default function FieldIntakePage() {
   // ---------- render ----------
 
   return (
-    <div className="xi-stage min-h-screen">
+    <div className={`xi-stage min-h-screen ${apple ? 'apple-ui' : ''}`}>
     <div className="mx-auto max-w-xl px-4 pb-16 pt-5 sm:px-6">
       {/* Hero: brand, product and the tablet's status */}
       <div className="glass-night relative overflow-hidden rounded-3xl px-5 pb-5 pt-4">

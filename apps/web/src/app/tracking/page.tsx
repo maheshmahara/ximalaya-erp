@@ -244,6 +244,7 @@ function StationCard({ s, active, onClick, hover }: { s: Stage; active: boolean;
       onFocus={(e) => hover.show(s.key, e.currentTarget)}
       onBlur={() => hover.hide()}
       aria-haspopup="dialog"
+      data-station={s.key}
       aria-pressed={active}
       className={`group relative z-10 flex w-full flex-col items-center rounded-2xl px-2 pb-3 pt-1 text-center transition ${active ? '' : 'hover:-translate-y-0.5'}`}
     >
@@ -297,7 +298,7 @@ function Roadmap({ stages, active, onPick, hover }: { stages: Stage[]; active: S
         <span className="absolute bottom-6 left-[31px] top-6 w-1 rounded-full bg-gradient-to-b from-[#c8453b] via-[#2e8b57] to-[#6b3e1e] opacity-60" aria-hidden />
         {stages.map((s) => (
           <li key={s.key}>
-            <button type="button" onClick={(e) => { onPick(s.key); hover.show(s.key, e.currentTarget, true); }} className={`relative flex w-full items-center gap-3 rounded-2xl p-1 text-left ${active === s.key ? 'bg-white/70' : ''}`}>
+            <button type="button" data-station={s.key} onClick={(e) => { onPick(s.key); hover.show(s.key, e.currentTarget, true); }} className={`relative flex w-full items-center gap-3 rounded-2xl p-1 text-left ${active === s.key ? 'bg-white/70' : ''}`}>
               <StationBadge k={s.key} active={active === s.key} warn={s.attention > 0} />
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold text-ink">{s.title}</span>
@@ -564,6 +565,7 @@ export default function TrackingPage() {
   // where-to-go popover and the step screens it opens
   const pop = useHoverPopover();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const [detail, setDetail] = useState<StageKey | null>(null);
   const [sheet, setSheet] = useState<{ mode: 'store' | 'point'; from: DOMRect | null } | null>(null);
   const hover: Hover = {
     show: (k, el, touch) => {
@@ -606,7 +608,6 @@ export default function TrackingPage() {
     window.history.replaceState(null, '', u.toString());
   };
   const open = useCallback((c: string) => setCode(c.trim().toUpperCase()), []);
-  const stage = ov?.stages.find((s) => s.key === active) ?? null;
   const se = ov?.season;
   const boughtKg = se ? se.bought.reduce((a, b) => a + (b.kg ?? 0), 0) : 0;
 
@@ -675,12 +676,28 @@ export default function TrackingPage() {
             <Roadmap stages={ov.stages} active={active} onPick={pick} hover={hover} />
           </section>
         )}
-        {stage && <StageDetail key={stage.key} s={stage} onOpen={open} />}
       </div>
       {code && <JourneySheet code={code} onClose={() => setCode(null)} onOpen={open} />}
       {ov && pop.open && anchor && (
         <RoutePopover
           k={pop.open}
+          step={STATION[pop.open].step}
+          steps={Object.fromEntries(Object.entries(STATION).map(([k, v]) => [k, v.step]))}
+          count={ov.stages.find((x) => x.key === pop.open)?.count ?? 0}
+          onDetail={() => {
+            const k = pop.open!;
+            pop.close();
+            pick(k);
+            setDetail(k);
+          }}
+          onNext={(n) => {
+            pick(n);
+            const el = Array.from(document.querySelectorAll<HTMLElement>(`[data-station="${n}"]`)).find((x) => x.offsetParent);
+            if (el) {
+              setAnchor(el.getBoundingClientRect());
+              pop.show(n, 0);
+            }
+          }}
           title={ov.stages.find((x) => x.key === pop.open)?.title ?? ''}
           titles={Object.fromEntries(ov.stages.map((x) => [x.key, x.title]))}
           anchor={anchor}
@@ -692,6 +709,20 @@ export default function TrackingPage() {
           }}
         />
       )}
+      {detail && ov && (() => {
+        const st = ov.stages.find((x) => x.key === detail);
+        return st ? (
+          <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={`What's in ${st.title}`}>
+            <button type="button" aria-label="Close" onClick={() => setDetail(null)} className="absolute inset-0 bg-black/30 backdrop-blur-[6px]" />
+            <div className="apple-toast relative max-h-[88vh] w-full max-w-5xl overflow-y-auto rounded-t-[28px] p-1 sm:rounded-[28px]">
+              <button type="button" onClick={() => setDetail(null)} aria-label="Close" className="apple-press absolute right-4 top-4 z-10 grid h-9 w-9 place-items-center rounded-full bg-black/[0.06] text-[#1d1d1f]">
+                ✕
+              </button>
+              <StageDetail key={st.key} s={st} onOpen={(c) => { setDetail(null); open(c); }} />
+            </div>
+          </div>
+        ) : null;
+      })()}
       {sheet && <IntakeSheet mode={sheet.mode} from={sheet.from} onClose={() => setSheet(null)} onSaved={load} />}
     </div>
   );

@@ -294,3 +294,59 @@ body {
 @media (prefers-reduced-transparency: reduce) {
   .apple-pop, .apple-bar, .apple-toast { background: #fff; backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
+
+/* Where-to-go pill: frosted dark glass beside a roadmap station */
+.glass-pill {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  border-radius: 34px;
+  background: linear-gradient(180deg, rgba(58, 54, 50, 0.62), rgba(30, 28, 26, 0.72));
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(0, 0, 0, 0.25), 0 20px 50px rgba(20, 12, 6, 0.38);
+  animation: apple-materialize 320ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+.glass-pill::before { /* warm glow behind the glass, like light through it */
+  content: ""; position: absolute; inset: 18% -30% 30% -30%; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(212, 156, 61, 0.35), transparent); filter: blur(18px);
+}
+.glass-btn {
+  position: relative; display: flex; align-items: center; gap: 10px; border-radius: 999px;
+  color: rgba(255, 255, 255, 0.88); transition: background-color 120ms ease-out, transform 100ms ease-out;
+}
+.glass-btn:hover, .glass-btn:focus-visible { background: rgba(255, 255, 255, 0.1); outline: none; }
+.glass-btn:active { transform: scale(0.94); }
+.glass-btn-wide { width: 100%; padding-right: 6px; }
+.glass-ic {
+  display: grid; place-items: center; width: 46px; height: 46px; border-radius: 999px; flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.92);
+}
+.glass-ic-accent {
+  background: radial-gradient(circle at 35% 30%, #f7d590, #d49c3d 55%, #a66f1e);
+  color: #1e1d21; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25), 0 6px 18px rgba(212, 156, 61, 0.45);
+}
+.glass-chev {
+  position: absolute; right: -22px; top: 50%; transform: translateY(-50%);
+  display: grid; place-items: center; width: 22px; height: 22px; border-radius: 999px;
+  background: #fff; color: #1e1d21; font-size: 15px; font-weight: 700; line-height: 1; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.glass-btn-wide ~ .glass-chev, .glass-pill.w-\[280px\] .glass-chev { display: none; }
+.glass-dot { position: absolute; left: 32px; top: 7px; width: 10px; height: 10px; border-radius: 999px; background: #8fd16a; box-shadow: 0 0 0 2px rgba(30, 28, 26, 0.9); }
+.glass-sep { display: block; width: 26px; height: 1px; background: rgba(255, 255, 255, 0.22); margin: 2px auto; }
+.glass-tip {
+  position: absolute; left: calc(100% + 14px); top: 50%; transform: translateY(-50%);
+  width: max-content; max-width: 240px; padding: 8px 12px; border-radius: 14px; pointer-events: none;
+  background: rgba(40, 37, 34, 0.78); backdrop-filter: blur(20px) saturate(170%); -webkit-backdrop-filter: blur(20px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+  animation: glass-tip-in 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+.glass-tip-left { left: auto; right: calc(100% + 14px); }
+@keyframes glass-tip-in { from { opacity: 0; transform: translate(-6px, -50%); } to { opacity: 1; transform: translate(0, -50%); } }
+@media (prefers-reduced-motion: reduce) { .glass-pill, .glass-tip { animation: apple-fade 160ms ease-out both; } }
+@media (prefers-reduced-transparency: reduce) {
+  .glass-pill, .glass-tip { background: #2a2724; backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+.apple-toast > section.glass { margin-top: 0; box-shadow: none; }
+.glass-pill-touch { background: linear-gradient(180deg, rgba(48, 45, 42, 0.9), rgba(28, 26, 24, 0.94)); border-radius: 26px; }
+.glass-pill-touch .glass-chev { display: none; }

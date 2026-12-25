@@ -139,26 +139,47 @@ export function useHoverPopover() {
   };
 }
 
+const LIST = <I d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />;
+const INFO = <I d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01" />;
+
+/**
+ * The station's jobs as a frosted glass pill next to the station: one icon per job, a label
+ * that slides out on hover or focus, "what's here", the next stations and the rule.
+ * On touch screens (no hover) the labels show beside the icons all the time.
+ */
 export function RoutePopover({
   k,
+  step,
   title,
   titles,
+  steps,
+  count,
   anchor,
   onScreen,
+  onDetail,
+  onNext,
   onEnter,
   onLeave,
 }: {
   k: StageKey;
+  step: string;
   title: string;
   titles: Record<string, string>;
+  steps: Record<string, string>;
+  count: number;
   anchor: DOMRect;
   onScreen: (s: NonNullable<Route['screen']>, from: DOMRect) => void;
+  onDetail: (from: DOMRect) => void;
+  onNext: (k: StageKey) => void;
   onEnter: () => void;
   onLeave: () => void;
 }) {
   const r = RULES[k];
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; origin: string } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; side: 'right' | 'left' } | null>(null);
+  const [tip, setTip] = useState<string | null>(null);
+  const [touch, setTouch] = useState(false);
+  useEffect(() => setTouch(window.matchMedia('(hover: none)').matches), []);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -166,18 +187,91 @@ export function RoutePopover({
     const h = el.offsetHeight;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    let left = anchor.left + anchor.width / 2 - w / 2;
-    left = Math.max(12, Math.min(vw - w - 12, left));
-    const below = anchor.bottom + 8;
-    const top = below + h > vh - 12 ? Math.max(12, anchor.top - h - 8) : below;
-    const ox = anchor.left + anchor.width / 2 - left;
-    setPos({ left, top, origin: `${ox}px ${top < anchor.top ? h : 0}px` });
-  }, [anchor]);
+    // touch: the station is a wide row, so open just right of its badge
+    const right = touch || anchor.right + 10 + w + 220 < vw;
+    const left = touch ? Math.min(vw - w - 12, anchor.left + 76) : right ? anchor.right + 10 : Math.max(12, anchor.left - w - 10);
+    const top = Math.max(12, Math.min(vh - h - 12, anchor.top + (touch ? 0 : anchor.height / 2 - 56)));
+    setPos({ left, top, side: right ? 'right' : 'left' });
+  }, [anchor, touch]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && onLeave();
+    // a tap or click anywhere else puts it away (a station opens its own)
+    const out = (e: PointerEvent) => {
+      const t = e.target as HTMLElement;
+      if (!ref.current?.contains(t) && !t.closest('[data-station]')) onLeave();
+    };
     window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
+    window.addEventListener('pointerdown', out);
+    return () => {
+      window.removeEventListener('keydown', esc);
+      window.removeEventListener('pointerdown', out);
+    };
   }, [onLeave]);
+
+  const items: { key: string; icon: ReactNode; label: string; sub: string; dot?: boolean; run: (el: HTMLElement) => void; href?: string }[] = [
+    ...r.routes.map((x) => ({
+      key: x.key,
+      icon: x.icon,
+      label: x.label,
+      sub: x.sub,
+      href: x.screen ? undefined : x.href,
+      run: (el: HTMLElement) => x.screen && onScreen(x.screen, el.getBoundingClientRect()),
+    })),
+  ];
+  const Btn = ({ it, big }: { it: (typeof items)[number]; big?: boolean }) => {
+    const inner = (
+      <>
+        <span className={`glass-ic ${big ? 'glass-ic-accent' : ''}`}>{it.icon}</span>
+        {it.dot && <span className="glass-dot" aria-hidden />}
+        {touch && (
+          <span className="min-w-0 flex-1 pr-2 text-left">
+            <span className="block truncate text-[14px] font-medium text-white">{it.label}</span>
+            <span className="block truncate text-[11px] text-white/60">{it.sub}</span>
+          </span>
+        )}
+      </>
+    );
+    const common = {
+      className: `glass-btn ${touch ? 'glass-btn-wide' : ''}`,
+      'aria-label': `${it.label}: ${it.sub}`,
+      onPointerEnter: () => setTip(it.key),
+      onPointerLeave: () => setTip((t) => (t === it.key ? null : t)),
+      onFocus: () => setTip(it.key),
+      onBlur: () => setTip((t) => (t === it.key ? null : t)),
+    };
+    return (
+      <div className="relative">
+        {it.href ? (
+          <Link href={it.href} {...common}>
+            {inner}
+          </Link>
+        ) : (
+          <button type="button" {...common} onClick={(e) => it.run(e.currentTarget)}>
+            {inner}
+          </button>
+        )}
+        {!touch && tip === it.key && (
+          <span role="tooltip" className={`glass-tip ${pos?.side === 'left' ? 'glass-tip-left' : ''}`}>
+            <span className="block text-[13px] font-semibold text-white">{it.label}</span>
+            <span className="block text-[11px] text-white/65">{it.sub}</span>
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const extra: (typeof items)[number][] = [
+    { key: 'here', icon: LIST, label: count ? `What's here · ${count}` : "What's here", sub: count ? 'Every lot and batch in this step' : 'Nothing in this step right now', dot: count > 0, run: (el) => onDetail(el.getBoundingClientRect()) },
+    ...r.next.map((n) => ({
+      key: `next-${n}`,
+      icon: <span className="text-[12px] font-bold tabular-nums">{steps[n]}</span>,
+      label: `Next: ${titles[n] ?? n}`,
+      sub: 'Show where to go from there',
+      run: () => onNext(n),
+    })),
+    { key: 'rule', icon: INFO, label: 'Process rule', sub: r.rule, run: () => setTip((t) => (t === 'rule' ? null : 'rule')) },
+  ];
+
   return (
     <div
       ref={ref}
@@ -185,56 +279,27 @@ export function RoutePopover({
       aria-label={`Where to go from ${title}`}
       onPointerEnter={onEnter}
       onPointerLeave={onLeave}
-      className="apple-pop fixed z-50 w-[340px] rounded-[22px] p-2"
-      style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, transformOrigin: pos?.origin }}
+      className={`glass-pill fixed z-50 flex flex-col items-center gap-1.5 p-2 ${touch ? 'glass-pill-touch w-[280px] items-stretch' : 'w-[64px]'}`}
+      style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, transformOrigin: pos?.side === 'left' ? 'right top' : 'left top' }}
     >
-      <div className="px-3 pb-1.5 pt-2">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6e6e73]">Where to go</div>
-        <div className="text-[17px] font-semibold tracking-[-0.01em] text-[#1d1d1f]">{title}</div>
+      {/* the station itself, with its step number */}
+      <div className={`relative flex items-center gap-2 ${touch ? 'px-1' : ''}`}>
+        <span className="glass-ic glass-ic-accent text-[13px] font-bold tabular-nums" title={title}>
+          {step}
+        </span>
+        <span className="glass-chev" aria-hidden>
+          ›
+        </span>
+        {touch && <span className="text-[15px] font-semibold text-white">{title}</span>}
       </div>
-      <ul className="space-y-0.5">
-        {r.routes.map((x) => {
-          const body = (
-            <>
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#1d1d1f] text-white">{x.icon}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[15px] font-medium leading-tight text-[#1d1d1f]">{x.label}</span>
-                <span className="block truncate text-[12px] leading-snug text-[#6e6e73]">{x.sub}</span>
-              </span>
-              <span className="text-[#c7c7cc]" aria-hidden>
-                ›
-              </span>
-            </>
-          );
-          const cls = 'apple-row flex min-h-[52px] w-full items-center gap-3 rounded-[14px] px-2.5 py-2 text-left';
-          return (
-            <li key={x.key}>
-              {x.screen ? (
-                <button type="button" className={cls} onClick={(e) => onScreen(x.screen!, (e.currentTarget as HTMLElement).getBoundingClientRect())}>
-                  {body}
-                </button>
-              ) : (
-                <Link href={x.href!} className={cls}>
-                  {body}
-                </Link>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      <div className="mx-2 mt-1.5 rounded-[14px] bg-black/[0.04] px-3 py-2.5">
-        <div className="text-[12px] leading-snug text-[#3a3a3c]">{r.rule}</div>
-        {r.next.length > 0 && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-[#6e6e73]">
-            Next
-            {r.next.map((n) => (
-              <span key={n} className="rounded-full bg-white px-2 py-0.5 font-medium text-[#1d1d1f] shadow-sm">
-                {titles[n] ?? n}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
+      <span className="glass-sep" aria-hidden />
+      {items.map((it) => (
+        <Btn key={it.key} it={it} />
+      ))}
+      <span className="glass-sep" aria-hidden />
+      {extra.map((it) => (
+        <Btn key={it.key} it={it} />
+      ))}
     </div>
   );
 }

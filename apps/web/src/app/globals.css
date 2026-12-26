@@ -602,7 +602,8 @@ body {
 .ps-shell.is-compact .ps-body { padding: 0 6px 10px; flex: 0 1 auto; }
 .ps-shell.is-compact .ps-frame { min-height: 0; flex: none; margin: 0; transition: height 220ms cubic-bezier(0.32, 0.72, 0, 1); }
 .ps-shell.is-compact .ps-seg button { padding: 0 10px; font-size: 12px; min-height: 28px; }
-.ps-shell.is-compact { background: linear-gradient(160deg, rgba(255, 255, 255, 0.78), rgba(250, 248, 245, 0.62)); }
+.ps-shell.is-compact { background: linear-gradient(160deg, rgba(255, 255, 255, 0.86), rgba(250, 248, 245, 0.76)); }
+@media (max-width: 640px) { .ps-shell.is-compact { background: rgba(250, 249, 247, 0.92); } }
 .ui-glass .mx-auto.max-w-xl { max-width: none; }
 .ui-glass .glass { background: rgba(255, 255, 255, 0.5) !important; }
 .ps-shell.is-compact .gp { padding: 0 12px; }

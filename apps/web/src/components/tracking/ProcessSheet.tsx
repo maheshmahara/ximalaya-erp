@@ -12,6 +12,7 @@ import { FORMS, IMG, kg } from '@/components/workspace/jobForms';
 import type { Task, Work } from '@/components/workspace/jobForms';
 import { RULES, type StageKey } from './routes';
 import { GreenPurchase } from './GreenPurchase';
+import { DeliveryFlow } from './DeliveryFlow';
 
 export const ORDER: StageKey[] = ['intake', 'transit', 'store', 'raw', 'wet', 'dry', 'green', 'rest', 'cupping', 'ready', 'packed'];
 const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
@@ -75,6 +76,9 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
   const current = jobs.find((t) => t.id === openId) ?? wanted ?? pending[0] ?? null;
   const Form = current ? FORMS[current.type] : null;
   const isIntake = k === 'intake';
+  const isDelivery = k === 'transit';
+  const focused = isIntake || isDelivery; // a step of its own: no 01-11 rail, no Back/Next, sheet fits the form
+  const dispatch = isDelivery ? (per.transit ?? []).find((t) => t.type === 'dispatch') ?? null : null;
   const isEnd = k === 'packed';
 
   const closeToRef = useRef<(k: StageKey) => void>(() => undefined);
@@ -202,7 +206,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
   return (
     <div className="fixed inset-0 z-[70] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={`Step ${nn(i)}: ${title}`}>
       <div ref={scrim} className="ps-scrim absolute inset-0" onClick={close} />
-      <div ref={sheet} className={`ps-shell relative flex w-full flex-col overflow-hidden ${isIntake ? 'is-compact' : ''}`}>
+      <div ref={sheet} className={`ps-shell relative flex w-full flex-col overflow-hidden ${focused ? 'is-compact' : ''}`}>
         <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-black/15 sm:hidden" aria-hidden />
 
         {/* title bar */}
@@ -211,7 +215,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
             ✕
           </button>
           <div className="min-w-0 flex-1">
-            <div className={`ps-eyebrow ${isIntake ? 'hidden' : ''}`}>
+            <div className={`ps-eyebrow ${focused ? 'hidden' : ''}`}>
               Step {nn(i)} of {ORDER.length}
               {!isIntake && !isEnd && w ? ` · ${pending.length ? `${pending.length} to do` : 'clear'}` : ''}
             </div>
@@ -226,12 +230,12 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
               ))}
             </div>
           ) : (
-            current && jobs.length > 1 && <span className="ps-pill">Job {jobs.indexOf(current) + 1} of {jobs.length}</span>
+            !focused && current && jobs.length > 1 && <span className="ps-pill">Job {jobs.indexOf(current) + 1} of {jobs.length}</span>
           )}
         </header>
 
         {/* the eleven steps */}
-        {!isIntake && (
+        {!focused && (
         <ol className="ps-rail" aria-label="Steps">
           {ORDER.map((s, n) => {
             const c = per[s]?.length ?? 0;
@@ -296,7 +300,19 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
 
           {!isIntake && !w && !err && <p className="ps-muted py-16 text-center">Loading…</p>}
 
-          {!isIntake && w && current && Form && (
+          {isDelivery && w && dispatch && (
+            <DeliveryFlow key={dispatch.id} t={dispatch} w={w} onSent={() => { onSaved(); closeTo('store'); }} />
+          )}
+          {isDelivery && w && !dispatch && (
+            <div className="ps-empty !py-10">
+              <span className="ps-tick h-11 w-11 text-[18px]">✓</span>
+              <p className="mt-3 text-[17px] font-semibold text-[#1d1d1f]">Nothing waiting at the collection point</p>
+              <button type="button" onClick={close} className="ps-btn-quiet mt-5">
+                Close
+              </button>
+            </div>
+          )}
+          {!focused && w && current && Form && (
             <>
               {jobs.length > 1 && (
                 <div className="ps-jobs" role="tablist" aria-label="Jobs at this step">
@@ -331,7 +347,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
             </>
           )}
 
-          {!isIntake && w && !current && (
+          {!focused && w && !current && (
             <div className="ps-empty">
               <span className="ps-tick h-11 w-11 text-[18px]">✓</span>
               <p className="mt-3 text-[17px] font-semibold text-[#1d1d1f]">{isEnd ? 'Packed, ready for sales' : jobs.length ? 'Set aside for later' : 'Nothing waiting here'}</p>
@@ -346,7 +362,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
         </div>
 
         {/* back, later, next */}
-        {!isIntake && (
+        {!focused && (
         <footer className="ps-foot">
           <button type="button" onClick={() => go(i - 1)} disabled={i === 0} className="ps-btn-quiet">
             ‹ Back

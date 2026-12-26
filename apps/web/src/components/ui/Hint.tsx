@@ -14,7 +14,7 @@ export default function Hint({ children, label = 'How this works', align = 'left
     timer.current = null;
   };
   return (
-    <span className={`relative inline-flex align-middle ${className}`}>
+    <span className={`xi-hint relative inline-flex align-middle ${className}`}>
       <button
         type="button"
         aria-label={label}

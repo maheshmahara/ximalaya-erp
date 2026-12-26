@@ -589,3 +589,4 @@ body {
 .ps-start:active { transform: scale(0.97); }
 .ps-start-num { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 999px; background: #1d1d1f; color: #fff; font-size: 10px; font-weight: 700; }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .ps-shell { background: #f7f6f3; } }
+.ui-glass .xi-help, .ui-glass .xi-hint, .ui-glass .xi-ok, .ui-glass .xi-scale { display: none !important; }

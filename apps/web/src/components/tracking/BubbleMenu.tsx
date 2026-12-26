@@ -12,7 +12,7 @@ import { RULES, type Route, type StageKey } from './routes';
 
 const R_MAIN = 28; // To do bubble radius
 const R_BR = 19; // branch bubble radius
-const DIST = 80; // centre to centre
+const DIST = 100; // centre to centre
 
 export function BubbleMenu({
   k,
@@ -76,7 +76,7 @@ export function BubbleMenu({
 
   if (!geo) return <div ref={ref} />;
   const n = routes.length;
-  const spread = n === 1 ? 0 : Math.min(150, 52 * (n - 1));
+  const spread = n === 1 ? 0 : Math.min(110, 38 * (n - 1));
   const base = geo.vdir === 1 ? 90 : 270;
   const pts = routes.map((_, i) => {
     const deg = base + (n === 1 ? 0 : (spread / 2 - (spread / (n - 1)) * i) * geo.vdir);
@@ -103,25 +103,6 @@ export function BubbleMenu({
       className="bubble-zone fixed z-50"
       style={box}
     >
-      <div
-        aria-hidden
-        className="bubble-halo"
-        style={{ left: L(geo.cx) - HALO, top: T(geo.cy) - HALO, width: HALO * 2, height: HALO * 2 }}
-      />
-      {/* thin curved lines from the To do bubble to each branch */}
-      <svg className="pointer-events-none absolute inset-0 overflow-visible" width={box.width} height={box.height} aria-hidden>
-        {pts.map((p, i) => {
-          return (
-            <path
-              key={i}
-              className="bubble-line"
-              style={{ animationDelay: `${60 + i * 50}ms` }}
-              d={`M${L(geo.cx)},${T(geo.cy)} Q${L((geo.cx + p.x) / 2 + (p.y - geo.cy) * 0.18)},${T((geo.cy + p.y) / 2 - (p.x - geo.cx) * 0.18)} ${L(p.x)},${T(p.y)}`}
-            />
-          );
-        })}
-      </svg>
-
       {/* the To do bubble */}
       <button
         type="button"
@@ -131,18 +112,8 @@ export function BubbleMenu({
         style={{ left: L(geo.cx) - R_MAIN, top: T(geo.cy) - R_MAIN, width: R_MAIN * 2, height: R_MAIN * 2 }}
         aria-label={`To do at ${title}: ${total} waiting`}
       >
-        <span className="text-[8px] font-semibold uppercase tracking-[0.14em] text-[#6e6e73]">To do</span>
         <span className="text-[17px] font-semibold leading-none tabular-nums text-[#1d1d1f]">{total}</span>
-        <span className="bubble-step">{step}</span>
       </button>
-      <div className="bubble-caption" style={geo.vdir === 1 ? { left: L(geo.cx) - 90, bottom: box.height - (T(geo.cy) - R_MAIN - 8), width: 180 } : { left: L(geo.cx) - 90, top: T(geo.cy) + R_MAIN + 8, width: 180 }}>
-        <span className="block text-[12px] font-semibold text-[#1d1d1f]">{title}</span>
-        {nextTitles.length > 0 && <span className="block text-[11px] text-[#6e6e73]">then {nextTitles.join(' or ')}</span>}
-        <button type="button" onClick={onDetail} className="mt-0.5 text-[11px] font-semibold text-[#0a66c2]">
-          What&apos;s here{here ? ` · ${here}` : ''}
-        </button>
-      </div>
-
       {/* the branches */}
       {routes.map((r, i) => {
         const p = pts[i];
@@ -180,10 +151,11 @@ export function BubbleMenu({
                 {body}
               </Link>
             )}
-            <span className={`bubble-label ${hot === r.key ? 'is-hot' : ''}`} style={{ left: L(p.x) - 55, top: T(p.y) + R_BR + 3, width: 110, animationDelay: `${120 + i * 60}ms` }}>
-              <span className="block text-[11px] font-semibold text-[#1d1d1f]">{r.label}</span>
-              {hot === r.key && <span className="block text-[10px] leading-snug text-[#6e6e73]">{r.sub}</span>}
-            </span>
+            {hot === r.key && (
+              <span className="bubble-label is-hot" style={{ left: L(p.x) - 55, top: T(p.y) + R_BR + 4, width: 110 }}>
+                <span className="block text-[11px] font-semibold text-[#1d1d1f]">{r.label}</span>
+              </span>
+            )}
           </div>
         );
       })}

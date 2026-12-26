@@ -11,6 +11,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { FORMS, IMG, kg } from '@/components/workspace/jobForms';
 import type { Task, Work } from '@/components/workspace/jobForms';
 import { RULES, type StageKey } from './routes';
+import { GreenPurchase } from './GreenPurchase';
 
 export const ORDER: StageKey[] = ['intake', 'transit', 'store', 'raw', 'wet', 'dry', 'green', 'rest', 'cupping', 'ready', 'packed'];
 const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
@@ -23,7 +24,7 @@ export interface SheetOpen {
   step: StageKey;
   /** open on this branch's first job (e.g. "receive"), or the intake mode */
   route?: string;
-  mode?: 'store' | 'point';
+  mode?: 'store' | 'point' | 'green';
   from?: DOMRect | null;
 }
 
@@ -35,7 +36,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOp
   const [openId, setOpenId] = useState<string | null>(null);
   const [later, setLater] = useState<string[]>([]);
   const [done, setDone] = useState<string | null>(null);
-  const [mode, setMode] = useState<'store' | 'point'>(open.mode ?? 'store');
+  const [mode, setMode] = useState<'store' | 'point' | 'green'>(open.mode ?? 'store');
   const [frame, setFrame] = useState(0); // a fresh intake form after each save
   const [wantRoute, setWantRoute] = useState<string | undefined>(open.route);
   const sheet = useRef<HTMLDivElement>(null);
@@ -75,7 +76,12 @@ export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOp
   // a new intake saved inside the form
   useEffect(() => {
     const on = (e: MessageEvent) => {
-      if (e.origin !== window.location.origin || e.data?.type !== 'xi:intake-saved') return;
+      if (e.origin !== window.location.origin) return;
+      if (e.data?.type === 'xi:open-green') {
+        setMode('green');
+        return;
+      }
+      if (e.data?.type !== 'xi:intake-saved') return;
       setDone(`Intake saved${e.data?.lot ? ` · ${e.data.lot}` : ''}. Next: the delivery.`);
       onSaved();
       load();
@@ -170,9 +176,9 @@ export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOp
           </div>
           {isIntake ? (
             <div className="ps-seg" role="tablist" aria-label="Where the farmer is">
-              {(['store', 'point'] as const).map((m) => (
-                <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)} className={mode === m ? 'is-on' : ''}>
-                  {m === 'store' ? 'Store desk' : 'Collection point'}
+              {(['store', 'point', 'green'] as const).map((m) => (
+                <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setDone(null); }} className={mode === m ? 'is-on' : ''}>
+                  {m === 'store' ? 'Store desk' : m === 'point' ? 'Collection point' : 'Green bean'}
                 </button>
               ))}
             </div>
@@ -214,7 +220,17 @@ export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOp
           )}
           {err && <p className="ps-error">{err}</p>}
 
-          {isIntake && (
+          {isIntake && mode === 'green' && (
+            <GreenPurchase
+              onSaved={(m) => {
+                setDone(m);
+                onSaved();
+                load();
+                body.current?.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          )}
+          {isIntake && mode !== 'green' && (
             <iframe
               key={`${mode}-${frame}`}
               title="Field intake"
@@ -281,7 +297,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOp
           <button type="button" onClick={() => go(i - 1)} disabled={i === 0} className="ps-btn-quiet">
             ‹ Back
           </button>
-          {isIntake && done && (
+          {isIntake && done && mode !== 'green' && (
             <button type="button" onClick={() => { setDone(null); setFrame((f) => f + 1); }} className="ps-link-btn">
               + Another intake
             </button>

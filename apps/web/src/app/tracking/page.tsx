@@ -678,8 +678,7 @@ export default function TrackingPage() {
 
         {ov && (
           <section className="glass mt-6 rounded-3xl px-4 py-6 sm:px-6">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm text-muted">Hover a station for its jobs, or work through every step in order.</p>
+            <div className="mb-4 flex justify-end">
               <button type="button" onClick={(e) => { pop.close(); setSheet({ step: 'intake', from: e.currentTarget.getBoundingClientRect() }); }} className="ps-start">
                 <span className="ps-start-num">01</span>
                 Step by step

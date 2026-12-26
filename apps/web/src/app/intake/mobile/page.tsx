@@ -882,7 +882,7 @@ export default function FieldIntakePage() {
       <div className="relative flex flex-wrap items-center gap-2">
         <span
           className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm ${
-            online ? 'bg-leaf-soft text-leaf' : 'bg-honey-soft text-honey'
+            online ? 'xi-ok bg-leaf-soft text-leaf' : 'bg-honey-soft text-honey'
           }`}
         >
           <span className={`h-2 w-2 rounded-full ${online ? 'bg-leaf' : 'bg-honey'}`} />
@@ -893,7 +893,7 @@ export default function FieldIntakePage() {
           onClick={() => sync()}
           disabled={!online || syncing || (waiting === 0 && failed === 0)}
           className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
-            waiting > 0 ? 'border-honey/40 bg-honey-soft text-honey' : 'border-white/20 bg-white/10 text-night-text'
+            waiting > 0 ? 'border-honey/40 bg-honey-soft text-honey' : 'xi-ok border-white/20 bg-white/10 text-night-text'
           }`}
         >
           {syncing
@@ -908,7 +908,7 @@ export default function FieldIntakePage() {
         <button
           type="button"
           onClick={scale.isConnected ? scale.disconnect : scale.connect}
-          className={`ml-auto inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
+          className={`xi-scale ml-auto inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
             scale.isConnected ? 'border-leaf/40 bg-leaf-soft text-leaf' : 'border-white/20 bg-white/10 text-night-text'
           }`}
         >
@@ -1031,14 +1031,14 @@ export default function FieldIntakePage() {
               />
             ) : (
               <div className="glass rounded-2xl p-4">
-                <label htmlFor="farmer-search" className="text-sm text-muted">
+                <label htmlFor="farmer-search" className={glass ? 'sr-only' : 'text-sm text-muted'}>
                   Find the farmer by name, phone or code
                 </label>
                 <input
                   id="farmer-search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="e.g. Sita or 9847…"
+                  placeholder={glass ? 'Name or phone' : 'e.g. Sita or 9847…'}
                   autoComplete="off"
                   className="mt-2 h-14 w-full rounded-xl border border-white/80 bg-white/70 px-4 text-lg text-ink focus:border-gold focus:outline-none"
                 />
@@ -1064,8 +1064,17 @@ export default function FieldIntakePage() {
                     )}
                   </ul>
                 )}
+                {glass && query.trim() === '' && suppliers.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {suppliers.slice(-5).reverse().map((s) => (
+                      <button key={s.id} type="button" onClick={() => setFarmer(s)} className="min-h-9 rounded-full border border-black/10 bg-white/80 px-3 text-sm text-ink">
+                        {s.full_name}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {query.trim() === '' && suppliers.length > 0 && (
-                  <p className="mt-3 text-sm text-muted">{suppliers.length} farmers registered. Start typing to find one.</p>
+                  <p className="xi-help mt-3 text-sm text-muted">{suppliers.length} farmers registered. Start typing to find one.</p>
                 )}
                 <button
                   type="button"
@@ -1114,7 +1123,15 @@ export default function FieldIntakePage() {
                       <button
                         key={v.value}
                         type="button"
-                        onClick={() => setVariety(v.value)}
+                        onClick={() => {
+                          // green bean is bought through Procurement, not field intake
+                          if (v.value === 'GREEN_BEANS') {
+                            if (embed && window.parent !== window) window.parent.postMessage({ type: 'xi:open-green' }, window.location.origin);
+                            else window.location.href = '/procurement';
+                            return;
+                          }
+                          setVariety(v.value);
+                        }}
                         aria-pressed={on}
                         aria-label={v.label}
                         title={v.label}
@@ -1265,9 +1282,9 @@ export default function FieldIntakePage() {
                 <div className="font-display text-2xl">{GRADE_LABEL[g.grade]}</div>
                 <div className="text-sm opacity-80">{g.reason}</div>
               </div>
-              <div className="text-right text-xs opacity-80">Quality record</div>
+              <div className="xi-help text-right text-xs opacity-80">Quality record</div>
             </div>
-            <div className="flex items-center gap-2 text-xs text-muted">
+            <div className="xi-help flex items-center gap-2 text-xs text-muted">
               How the grade is set
               <Hint label="How the grade is set">
                 Grade A: Brix 18 or more, floaters 5% or less, defects 3% or less, within {PULP_DEADLINE_HOURS} hours. Grade B: Brix 15+,
@@ -1288,7 +1305,7 @@ export default function FieldIntakePage() {
                   <Hint label="How to take readings">Take each reading from a different bag or spot in the lot.</Hint>
                 </div>
                 <div className="text-xs text-muted">
-                  {moist.length} taken · min {MIN_MOISTURE_READINGS}, 5 recommended
+                  {moist.length} taken<span className="xi-help"> · min {MIN_MOISTURE_READINGS}, 5 recommended</span>
                 </div>
               </div>
               <div className="mt-3 flex gap-2">
@@ -1333,7 +1350,7 @@ export default function FieldIntakePage() {
                   <div className="font-display text-2xl">{GRADE_LABEL[g.grade]}</div>
                   <div className="text-sm opacity-80">{g.reason}</div>
                 </div>
-                <div className="text-right text-xs opacity-80">Quality record</div>
+                <div className="xi-help text-right text-xs opacity-80">Quality record</div>
               </div>
             ) : (
               <p className="glass rounded-2xl px-5 py-4 text-sm text-muted">
@@ -1341,7 +1358,7 @@ export default function FieldIntakePage() {
               </p>
             )}
             {DRY_RULES[variety] && (
-              <div className="flex items-center gap-2 text-xs text-muted">
+              <div className="xi-help flex items-center gap-2 text-xs text-muted">
                 How the grade is set
                 <Hint label="How the grade is set">
                 Grade A: moisture {DRY_RULES[variety].moistA[0]}–{DRY_RULES[variety].moistA[1]}%, defects{' '}
@@ -1397,7 +1414,7 @@ export default function FieldIntakePage() {
                   />
                   <span className="text-lg text-muted">/kg</span>
                 </span>
-                <span className="mt-2 block text-xs text-muted">
+                <span className="xi-help mt-2 block text-xs text-muted">
                   {agreedRate > 0 ? rateHint ?? 'Rate agreed with the farmer at the field.' : 'Enter the rate you agreed with the farmer.'}
                 </span>
                 {(() => {
@@ -1427,7 +1444,7 @@ export default function FieldIntakePage() {
                   </Hint>
                 </div>
                 {embed === 'store' && (
-                  <p className="mt-2 rounded-xl bg-gold-soft px-3 py-2 text-sm text-ink">
+                  <p className="xi-help mt-2 rounded-xl bg-gold-soft px-3 py-2 text-sm text-ink">
                     The farmer is here at the store desk. After saving, weigh it in and put it in a box: the Workspace opens that step next.
                   </p>
                 )}
@@ -1443,7 +1460,7 @@ export default function FieldIntakePage() {
                       }`}
                     >
                       <span className="block">{m.label}</span>
-                      <span className="block text-xs font-normal text-muted">{m.hint}</span>
+                      <span className="xi-help block text-xs font-normal text-muted">{m.hint}</span>
                     </button>
                   ))}
                 </div>

@@ -152,7 +152,7 @@ export function GreenPurchase({ onSaved }: { onSaved: (msg: string) => void }) {
           <li key={s}>
             <button type="button" disabled={i > step} onClick={() => setStep(i)} className="w-full text-left" aria-current={i === step ? 'step' : undefined}>
               <span className={`block h-1 rounded-full ${i <= step ? 'bg-[#0a84ff]' : 'bg-black/10'}`} />
-              <span className={`mt-1.5 block text-[12px] ${i === step ? 'font-semibold text-[#1d1d1f]' : 'text-[#86868b]'}`}>{s}</span>
+              <span className={`mt-1.5 block text-[12px] ${i === step ? 'font-semibold text-[#1d1d1f]' : 'text-[#86868b]'}`}>{i + 1}. {s}</span>
             </button>
           </li>
         ))}

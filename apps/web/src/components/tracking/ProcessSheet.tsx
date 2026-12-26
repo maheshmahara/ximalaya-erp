@@ -17,6 +17,7 @@ import { DeliveryFlow } from './DeliveryFlow';
 export const ORDER: StageKey[] = ['intake', 'transit', 'store', 'raw', 'wet', 'dry', 'green', 'rest', 'cupping', 'ready', 'packed'];
 const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 const nn = (n: number) => String(n + 1).padStart(2, '0');
+const MODE_NAME = { store: 'Store desk', point: 'Collection point', green: 'Green bean' } as const;
 
 const inStep = (k: StageKey, t: Task) => !!FORMS[t.type] && RULES[k].routes.some((r) => r.job && r.job.stages.includes(t.stage) && r.job.types.includes(t.type));
 const routeOf = (k: StageKey, t: Task) => RULES[k].routes.find((r) => r.job && r.job.stages.includes(t.stage) && r.job.types.includes(t.type));
@@ -37,7 +38,17 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
   const [openId, setOpenId] = useState<string | null>(null);
   const [later, setLater] = useState<string[]>([]);
   const [done, setDone] = useState<string | null>(null);
-  const [mode, setMode] = useState<'store' | 'point' | 'green'>(open.mode ?? 'store');
+  const [mode, setMode] = useState<'store' | 'point' | 'green'>(() => {
+    if (open.mode) return open.mode;
+    try {
+      const m = localStorage.getItem('xi_intake_mode');
+      if (m === 'store' || m === 'point' || m === 'green') return m;
+    } catch {
+      /* no storage */
+    }
+    return 'store';
+  });
+  const [pickMode, setPickMode] = useState(false);
   const [frame, setFrame] = useState(0); // a fresh intake form after each save
   const [wantRoute, setWantRoute] = useState<string | undefined>(open.route);
   const [frameH, setFrameH] = useState<number | null>(null);
@@ -206,33 +217,63 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
   return (
     <div className="fixed inset-0 z-[70] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={`Step ${nn(i)}: ${title}`}>
       <div ref={scrim} className="ps-scrim absolute inset-0" onClick={close} />
-      <div ref={sheet} className={`ps-shell relative flex w-full flex-col overflow-hidden ${focused ? 'is-compact' : ''}`}>
+      <div ref={sheet} onPointerDown={(e) => { if (pickMode && !(e.target as HTMLElement).closest('.ps-modemenu, .ps-mode')) setPickMode(false); }} className={`ps-shell relative flex w-full flex-col overflow-hidden ${focused ? 'is-compact' : ''}`}>
         <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-black/15 sm:hidden" aria-hidden />
 
         {/* title bar */}
-        <header className="ps-head">
-          <button type="button" onClick={close} aria-label="Close" className="ps-icon">
-            ✕
-          </button>
-          <div className="min-w-0 flex-1">
-            <div className={`ps-eyebrow ${focused ? 'hidden' : ''}`}>
-              Step {nn(i)} of {ORDER.length}
-              {!isIntake && !isEnd && w ? ` · ${pending.length ? `${pending.length} to do` : 'clear'}` : ''}
-            </div>
+        {focused ? (
+          <header className="ps-head is-center">
             <h2 className="ps-title">{title}</h2>
-          </div>
-          {isIntake ? (
-            <div className="ps-seg" role="tablist" aria-label="Where the farmer is">
-              {(['store', 'point', 'green'] as const).map((m) => (
-                <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setDone(null); }} className={mode === m ? 'is-on' : ''}>
-                  {m === 'store' ? 'Store desk' : m === 'point' ? 'Collection point' : 'Green bean'}
+            {isIntake && (
+              <div className="relative">
+                <button type="button" onClick={() => setPickMode((v) => !v)} aria-haspopup="menu" aria-expanded={pickMode} className="ps-mode">
+                  {MODE_NAME[mode]}
+                  <span aria-hidden className="ps-chev">⌄</span>
                 </button>
-              ))}
+                {pickMode && (
+                  <div role="menu" className="ps-modemenu">
+                    {(['store', 'point', 'green'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={mode === m}
+                        onClick={() => {
+                          setMode(m);
+                          setDone(null);
+                          setPickMode(false);
+                          try {
+                            localStorage.setItem('xi_intake_mode', m);
+                          } catch {
+                            /* no storage */
+                          }
+                        }}
+                        className={mode === m ? 'is-on' : ''}
+                      >
+                        {MODE_NAME[m]}
+                        {mode === m && <span aria-hidden>✓</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </header>
+        ) : (
+          <header className="ps-head">
+            <button type="button" onClick={close} aria-label="Close" className="ps-icon">
+              ✕
+            </button>
+            <div className="min-w-0 flex-1">
+              <div className="ps-eyebrow">
+                Step {nn(i)} of {ORDER.length}
+                {!isEnd && w ? ` · ${pending.length ? `${pending.length} to do` : 'clear'}` : ''}
+              </div>
+              <h2 className="ps-title">{title}</h2>
             </div>
-          ) : (
-            !focused && current && jobs.length > 1 && <span className="ps-pill">Job {jobs.indexOf(current) + 1} of {jobs.length}</span>
-          )}
-        </header>
+            {current && jobs.length > 1 && <span className="ps-pill">Job {jobs.indexOf(current) + 1} of {jobs.length}</span>}
+          </header>
+        )}
 
         {/* the eleven steps */}
         {!focused && (

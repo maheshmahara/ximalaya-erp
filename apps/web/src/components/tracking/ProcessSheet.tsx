@@ -191,7 +191,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
             ✕
           </button>
           <div className="min-w-0 flex-1">
-            <div className="ps-eyebrow">
+            <div className={`ps-eyebrow ${isIntake ? 'hidden' : ''}`}>
               Step {nn(i)} of {ORDER.length}
               {!isIntake && !isEnd && w ? ` · ${pending.length ? `${pending.length} to do` : 'clear'}` : ''}
             </div>
@@ -211,6 +211,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
         </header>
 
         {/* the eleven steps */}
+        {!isIntake && (
         <ol className="ps-rail" aria-label="Steps">
           {ORDER.map((s, n) => {
             const c = per[s]?.length ?? 0;
@@ -232,6 +233,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
             );
           })}
         </ol>
+        )}
 
         {/* the step */}
         <div ref={body} className="ps-body" aria-live="polite">
@@ -323,6 +325,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
         </div>
 
         {/* back, later, next */}
+        {!isIntake && (
         <footer className="ps-foot">
           <button type="button" onClick={() => go(i - 1)} disabled={i === 0} className="ps-btn-quiet">
             ‹ Back
@@ -348,6 +351,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
             </button>
           )}
         </footer>
+        )}
       </div>
     </div>
   );

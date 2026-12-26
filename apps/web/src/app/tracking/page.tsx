@@ -7,10 +7,8 @@
  */
 import { RULES, useHoverPopover } from '@/components/tracking/routes';
 import { BubbleMenu } from '@/components/tracking/BubbleMenu';
-import { GuidedDesk } from '@/components/tracking/GuidedDesk';
+import { ProcessSheet, type SheetOpen } from '@/components/tracking/ProcessSheet';
 import type { Work } from '@/components/workspace/jobForms';
-import { IntakeSheet } from '@/components/tracking/IntakeSheet';
-import { StepSheet, type StepTarget } from '@/components/tracking/StepSheet';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
@@ -570,8 +568,7 @@ export default function TrackingPage() {
   const pop = useHoverPopover();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const [detail, setDetail] = useState<StageKey | null>(null);
-  const [job, setJob] = useState<{ target: StepTarget; from: DOMRect } | null>(null);
-  const [sheet, setSheet] = useState<{ mode: 'store' | 'point'; from: DOMRect | null } | null>(null);
+  const [sheet, setSheet] = useState<SheetOpen | null>(null);
   const hover: Hover = {
     show: (k, el, touch) => {
       setAnchor(el.getBoundingClientRect());
@@ -587,8 +584,6 @@ export default function TrackingPage() {
   }, [pop]);
 
   const [work, setWork] = useState<Work | null>(null);
-  const [view, setView] = useState<'map' | 'steps'>('map');
-  const [deskAt, setDeskAt] = useState<StageKey | null>(null);
   const load = useCallback(() => {
     api<Work>('/api/procurement/flow/work').then(setWork).catch(() => undefined);
     api<Overview>('/api/procurement/flow/overview')
@@ -602,7 +597,7 @@ export default function TrackingPage() {
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     const st = p.get('stage') as StageKey | null;
-    if (p.get('view') === 'steps') setView('steps');
+    if (p.get('view') === 'steps') setSheet({ step: st ?? 'intake' });
     if (st) setActive(st);
     const c = p.get('code');
     if (c) setCode(c.toUpperCase());
@@ -682,54 +677,30 @@ export default function TrackingPage() {
         {!ov && !err && <p className="mt-8 text-center text-sm text-muted">Loading the roadmap…</p>}
 
         {ov && (
-          <div className="mt-6 flex justify-center">
-            <div className="desk-seg" role="tablist" aria-label="View">
-              {([['map', 'Roadmap'], ['steps', 'Step by step']] as const).map(([v, label]) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === v}
-                  onClick={() => {
-                    setView(v);
-                    pop.close();
-                    const u = new URL(window.location.href);
-                    if (v === 'steps') u.searchParams.set('view', 'steps');
-                    else u.searchParams.delete('view');
-                    window.history.replaceState(null, '', u);
-                  }}
-                  className={view === v ? 'is-on' : ''}
-                >
-                  {label}
-                </button>
-              ))}
+          <section className="glass mt-6 rounded-3xl px-4 py-6 sm:px-6">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted">Hover a station for its jobs, or work through every step in order.</p>
+              <button type="button" onClick={(e) => { pop.close(); setSheet({ step: 'intake', from: e.currentTarget.getBoundingClientRect() }); }} className="ps-start">
+                <span className="ps-start-num">01</span>
+                Step by step
+                <span aria-hidden>›</span>
+              </button>
             </div>
-          </div>
-        )}
-        {ov && view === 'map' && (
-          <section className="glass mt-4 rounded-3xl px-4 py-6 sm:px-6">
             <Roadmap stages={ov.stages} active={active} onPick={pick} hover={hover} />
-          </section>
-        )}
-        {ov && view === 'steps' && (
-          <section className="mt-4">
-            <GuidedDesk titles={Object.fromEntries(ov.stages.map((x) => [x.key, x.title]))} start={deskAt} onSaved={load} />
           </section>
         )}
       </div>
       {code && <JourneySheet code={code} onClose={() => setCode(null)} onOpen={open} />}
-      {ov && view === 'map' && pop.open && anchor && (() => {
+      {ov && !sheet && pop.open && anchor && (() => {
         const k = pop.open;
         const routes = RULES[k].routes;
         const tasksOf = (r: (typeof routes)[number]) => (work?.tasks ?? []).filter((t) => r.job && r.job.stages.includes(t.stage) && r.job.types.includes(t.type));
         const counts = Object.fromEntries(routes.map((r) => [r.key, tasksOf(r).length]));
         const all = new Set(routes.flatMap((r) => tasksOf(r).map((t) => t.id)));
         const stTitle = ov.stages.find((x) => x.key === k)?.title ?? '';
-        const openTodo = () => {
+        const openTodo = (from: DOMRect) => {
           pop.close();
-          setDeskAt(k);
-          setView('steps');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          setSheet({ step: k, from });
         };
         return (
           <BubbleMenu
@@ -749,11 +720,11 @@ export default function TrackingPage() {
             onTodo={openTodo}
             onBranch={(r, from) => {
               pop.close();
-              setJob({ target: { stages: r.job!.stages, types: r.job!.types as StepTarget['types'], title: r.label, step: STATION[k].step, href: r.href }, from });
+              setSheet({ step: k, route: r.key, from });
             }}
             onScreen={(scr, from) => {
               pop.close();
-              setSheet({ mode: scr === 'intake-store' ? 'store' : 'point', from });
+              setSheet({ step: 'intake', mode: scr === 'intake-store' ? 'store' : 'point', from });
             }}
             onEnter={pop.keep}
             onLeave={() => pop.hide()}
@@ -774,8 +745,7 @@ export default function TrackingPage() {
           </div>
         ) : null;
       })()}
-      {job && <StepSheet target={job.target} from={job.from} onClose={() => setJob(null)} onSaved={load} />}
-      {sheet && <IntakeSheet mode={sheet.mode} from={sheet.from} onClose={() => setSheet(null)} onSaved={load} />}
+      {sheet && ov && <ProcessSheet open={sheet} titles={Object.fromEntries(ov.stages.map((x) => [x.key, x.title]))} onClose={() => setSheet(null)} onSaved={load} />}
     </div>
   );
 }

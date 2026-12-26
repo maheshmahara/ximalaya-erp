@@ -552,9 +552,17 @@ export default function FieldIntakePage() {
   // inside the Workspace (an embedded panel): 'point' = at a collection point, 'store' = farmer at the store desk
   const [embed, setEmbed] = useState<null | 'point' | 'store'>(null);
   const [apple, setApple] = useState(false); // light step-screen look, opened from the Process roadmap
+  const [glass, setGlass] = useState(false); // inside the process sheet: clear, no title of its own
   useEffect(() => {
     if (window.location.pathname.startsWith('/intake/embed')) setEmbed(new URLSearchParams(window.location.search).get('mode') === 'store' ? 'store' : 'point');
-    setApple(new URLSearchParams(window.location.search).get('theme') === 'apple');
+    const th = new URLSearchParams(window.location.search).get('theme');
+    setApple(th === 'apple' || th === 'glass');
+    if (th === 'glass') {
+      // inside the process sheet: clear background so the sheet's glass shows through
+      setGlass(true);
+      document.documentElement.style.background = 'transparent';
+      document.body.style.background = 'transparent';
+    }
   }, []);
 
   const net = Math.max(0, r(gross - tare, 3));
@@ -860,8 +868,8 @@ export default function FieldIntakePage() {
   // ---------- render ----------
 
   return (
-    <div className={`xi-stage min-h-screen ${apple ? 'apple-ui' : ''}`}>
-    <div className="mx-auto max-w-xl px-4 pb-16 pt-5 sm:px-6">
+    <div className={`xi-stage min-h-screen ${apple ? 'apple-ui' : ''} ${glass ? 'ui-glass' : ''}`}>
+    <div className={`mx-auto max-w-xl px-4 sm:px-6 ${glass ? 'pb-6 pt-2' : 'pb-16 pt-5'}`}>
       {/* Hero: brand, product and the tablet's status */}
       <div className="glass-night relative overflow-hidden rounded-3xl px-5 pb-5 pt-4">
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -909,7 +917,7 @@ export default function FieldIntakePage() {
         </button>
       </div>
 
-      <div className="relative mt-6">
+      <div className={`relative mt-6 ${glass ? 'hidden' : ''}`}>
         <div className="text-[11px] uppercase tracking-[0.22em] text-night-muted">Ximalaya · {embed === 'store' ? 'Store desk' : 'Collection point'}</div>
         <h1 className="gold-text mt-1 font-display text-4xl">Field intake</h1>
         <p className="mt-1 text-sm text-night-text">{productLabel}</p>

@@ -28,7 +28,7 @@ export interface SheetOpen {
   from?: DOMRect | null;
 }
 
-export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOpen; titles: Record<string, string>; onClose: () => void; onSaved: () => void }) {
+export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: { open: SheetOpen; titles: Record<string, string>; onClose: () => void; onSaved: () => void; onIntakeDone?: (next: StageKey) => void }) {
   const [w, setW] = useState<Work | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [formErr, setFormErr] = useState<string | null>(null);
@@ -39,6 +39,8 @@ export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOp
   const [mode, setMode] = useState<'store' | 'point' | 'green'>(open.mode ?? 'store');
   const [frame, setFrame] = useState(0); // a fresh intake form after each save
   const [wantRoute, setWantRoute] = useState<string | undefined>(open.route);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const sheet = useRef<HTMLDivElement>(null);
   const scrim = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -73,6 +75,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOp
   const isIntake = k === 'intake';
   const isEnd = k === 'packed';
 
+  const closeToRef = useRef<(k: StageKey) => void>(() => undefined);
   // a new intake saved inside the form
   useEffect(() => {
     const on = (e: MessageEvent) => {
@@ -82,9 +85,10 @@ export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOp
         return;
       }
       if (e.data?.type !== 'xi:intake-saved') return;
-      setDone(`Intake saved${e.data?.lot ? ` · ${e.data.lot}` : ''}. Next: the delivery.`);
       onSaved();
-      load();
+      // saved: leave the sheet and point at where the coffee goes next on the roadmap
+      // (collection point: the delivery; store desk: the store receives it)
+      closeToRef.current(modeRef.current === 'point' ? 'transit' : 'store');
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
@@ -104,6 +108,25 @@ export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOp
     el.animate(reduce ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: fromTransform(), opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: reduce ? 160 : 460, easing: EASE });
     scrim.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, fill: 'both' });
   }, [fromTransform, reduce]);
+  const closeTo = useCallback(
+    (next: StageKey) => {
+      const el = sheet.current;
+      if (!el || closing.current) return;
+      closing.current = true;
+      const target = Array.from(document.querySelectorAll<HTMLElement>(`[data-station="${next}"]`)).find((x) => x.offsetParent !== null);
+      const t = target?.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const to = t ? `translate(${t.left + t.width / 2 - (r.left + r.width / 2)}px, ${t.top + Math.min(t.height, 90) / 2 - (r.top + r.height / 2)}px) scale(0.06)` : 'translateY(28px) scale(0.98)';
+      scrim.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, fill: 'both' });
+      const a = el.animate(reduce ? [{ opacity: 1 }, { opacity: 0 }] : [{ transform: 'none', opacity: 1 }, { transform: to, opacity: 0.2 }], { duration: reduce ? 140 : 480, easing: EASE, fill: 'both' });
+      a.onfinish = () => {
+        onClose();
+        onIntakeDone?.(next);
+      };
+    },
+    [onClose, onIntakeDone, reduce],
+  );
+  closeToRef.current = closeTo;
   const close = useCallback(() => {
     const el = sheet.current;
     if (!el || closing.current) return;

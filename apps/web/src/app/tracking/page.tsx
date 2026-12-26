@@ -744,7 +744,19 @@ export default function TrackingPage() {
           </div>
         ) : null;
       })()}
-      {sheet && ov && <ProcessSheet open={sheet} titles={Object.fromEntries(ov.stages.map((x) => [x.key, x.title]))} onClose={() => setSheet(null)} onSaved={load} />}
+      {sheet && ov && <ProcessSheet open={sheet} titles={Object.fromEntries(ov.stages.map((x) => [x.key, x.title]))} onClose={() => setSheet(null)} onSaved={load} onIntakeDone={(k) => {
+        const el = Array.from(document.querySelectorAll<HTMLElement>(`[data-station="${k}"]`)).find((x) => x.offsetParent !== null);
+        if (!el) return;
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.classList.add('station-pulse');
+        window.setTimeout(() => el.classList.remove('station-pulse'), 3600);
+        // the new job shows in that station's bubble
+        window.setTimeout(() => {
+          setAnchor(el.getBoundingClientRect());
+          pop.show(k, 0);
+          load();
+        }, 750);
+      }} />}
     </div>
   );
 }

@@ -39,6 +39,8 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
   const [mode, setMode] = useState<'store' | 'point' | 'green'>(open.mode ?? 'store');
   const [frame, setFrame] = useState(0); // a fresh intake form after each save
   const [wantRoute, setWantRoute] = useState<string | undefined>(open.route);
+  const [frameH, setFrameH] = useState<number | null>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const sheet = useRef<HTMLDivElement>(null);
@@ -76,6 +78,24 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
   const isEnd = k === 'packed';
 
   const closeToRef = useRef<(k: StageKey) => void>(() => undefined);
+  // the intake form is on the same site: measure it directly too, so the sheet always fits it
+  useEffect(() => {
+    if (ORDER[i] !== 'intake' || mode === 'green') return;
+    const t = window.setInterval(() => {
+      const d = frameRef.current?.contentDocument;
+      const el = d?.querySelector<HTMLElement>('.ui-glass');
+      if (!d || !el) return;
+      // where the lowest thing in the form ends (the root's own height is not reliable here)
+      let bottom = 0;
+      el.querySelectorAll<HTMLElement>('*').forEach((x) => {
+        const r = x.getBoundingClientRect();
+        if (r.height > 0 && r.bottom > bottom) bottom = r.bottom;
+      });
+      const n = Math.min(2000, Math.max(200, Math.ceil(bottom + (d.defaultView?.scrollY ?? 0)) + 8));
+      setFrameH((h) => (h === n ? h : n));
+    }, 250);
+    return () => window.clearInterval(t);
+  }, [i, mode]);
   // a new intake saved inside the form
   useEffect(() => {
     const on = (e: MessageEvent) => {
@@ -182,7 +202,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
   return (
     <div className="fixed inset-0 z-[70] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={`Step ${nn(i)}: ${title}`}>
       <div ref={scrim} className="ps-scrim absolute inset-0" onClick={close} />
-      <div ref={sheet} className="ps-shell relative flex w-full flex-col overflow-hidden">
+      <div ref={sheet} className={`ps-shell relative flex w-full flex-col overflow-hidden ${isIntake ? 'is-compact' : ''}`}>
         <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-black/15 sm:hidden" aria-hidden />
 
         {/* title bar */}
@@ -267,9 +287,10 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
               key={`${mode}-${frame}`}
               title="Field intake"
               src={`/intake/embed?mode=${mode}&theme=glass`}
+              ref={frameRef}
               className="ps-frame"
-              // the form's own background is clear, so the glass shows through
-              style={{ colorScheme: 'light' }}
+              // the form's own background is clear, so the glass shows through; it tells us its height
+              style={{ colorScheme: 'light', height: frameH ?? 420 }}
             />
           )}
 

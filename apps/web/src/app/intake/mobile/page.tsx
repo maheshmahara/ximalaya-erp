@@ -553,6 +553,29 @@ export default function FieldIntakePage() {
   const [embed, setEmbed] = useState<null | 'point' | 'store'>(null);
   const [apple, setApple] = useState(false); // light step-screen look, opened from the Process roadmap
   const [glass, setGlass] = useState(false); // inside the process sheet: clear, no title of its own
+  const rootRef = useRef<HTMLDivElement>(null);
+  // inside the process sheet: tell it how tall the form is, so the sheet fits it with no empty space
+  useEffect(() => {
+    if (!glass || window.parent === window) return;
+    let last = 0;
+    // measure the current root every time: the first one (while loading) is replaced
+    const send = () => {
+      const el = document.querySelector<HTMLElement>('.ui-glass') ?? rootRef.current;
+      if (!el) return;
+      const h = Math.ceil(Math.max(el.scrollHeight, el.getBoundingClientRect().height)) + 16;
+      if (h === last) return;
+      last = h;
+      window.parent.postMessage({ type: 'xi:height', h }, window.location.origin);
+    };
+    const ro = new ResizeObserver(send);
+    ro.observe(document.body);
+    const tick = window.setInterval(send, 400); // catches images and fonts that load late
+    send();
+    return () => {
+      ro.disconnect();
+      window.clearInterval(tick);
+    };
+  }, [glass]);
   useEffect(() => {
     if (window.location.pathname.startsWith('/intake/embed')) setEmbed(new URLSearchParams(window.location.search).get('mode') === 'store' ? 'store' : 'point');
     const th = new URLSearchParams(window.location.search).get('theme');
@@ -868,7 +891,7 @@ export default function FieldIntakePage() {
   // ---------- render ----------
 
   return (
-    <div className={`xi-stage min-h-screen ${apple ? 'apple-ui' : ''} ${glass ? 'ui-glass' : ''}`}>
+    <div ref={rootRef} className={`xi-stage min-h-screen ${apple ? 'apple-ui' : ''} ${glass ? 'ui-glass' : ''}`}>
     <div className={`mx-auto max-w-xl px-4 sm:px-6 ${glass ? 'pb-6 pt-2' : 'pb-16 pt-5'}`}>
       {/* Hero: brand, product and the tablet's status */}
       <div className="glass-night relative overflow-hidden rounded-3xl px-5 pb-5 pt-4">

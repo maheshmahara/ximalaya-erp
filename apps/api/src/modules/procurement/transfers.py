@@ -256,6 +256,8 @@ class ReceiveIn(BaseModel):
     items: List[ReceiveItem] = Field(..., min_length=1)
     # where each new batch goes in the store: product (mixed batch) or lot id (kept-separate micro-lot) -> store place
     places: Optional[dict] = None
+    # sacks each new batch is in (same keys as places)
+    bags: Optional[dict] = None
 
 
 def _groups(items):
@@ -383,6 +385,10 @@ async def receive(consignment_id: UUID, body: ReceiveIn, db: AsyncSession = Depe
             VALUES (:b, 'RECEIPT', :kg, :kg, :m, CAST(:pos AS uuid), :note, :by, :at, :cref)
         """), {"b": bid, "kg": kg, "m": moist, "pos": pos, "note": f"Received from {c['code']}" + (" and put away" if pos else ""),
                "by": body.received_by, "at": now, "cref": f"receipt-{bid}"})
+        sacks = (body.bags or {}).get(key)
+        if sacks:
+            await db.execute(text("UPDATE stock_batches SET bag_count = :n, bag_type = COALESCE(bag_type, 'JUTE') WHERE id = :b"),
+                             {"n": max(0, min(int(sacks), 10000)), "b": bid})
         place = (await db.execute(text("SELECT code FROM store_positions WHERE id = CAST(:p AS uuid)"), {"p": pos})).scalar() if pos else None
         batches.append({"code": code, "kind": kind, "product": product, "kg": float(kg), "place": place,
                         "moisture_pct": float(moist) if moist is not None else None, "deliveries": len(parts)})

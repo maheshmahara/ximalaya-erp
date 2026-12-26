@@ -141,6 +141,8 @@ class RunStart(BaseModel):
     inputs: List[RunInput] = Field(..., min_length=1, max_length=40)
     note: Optional[str] = Field(default=None, max_length=300)
     recorded_by: Optional[str] = Field(default=None, max_length=80)
+    # the store sends it to the mill; milling starts only once the mill has received it
+    handover: bool = False
 
 
 @router.post("/runs")
@@ -179,7 +181,7 @@ async def start_run(body: RunStart, db: AsyncSession = Depends(get_db_session)):
     store = next(iter(bs.values()))["location_id"]
     total = sum(q(i.kg) for i in body.inputs)
     code = await next_code(db, "mill_runs", "MIL")
-    status = "CHECK" if body.kind == "DRY" else "PROCESSING"
+    status = "ISSUED" if body.handover else ("CHECK" if body.kind == "DRY" else "PROCESSING")
     run_id = (await db.execute(text("""
         INSERT INTO mill_runs (code, kind, method, product_in, status, store_id, input_kg, note, client_ref, target_moisture_pct)
         VALUES (:code, :k, :m, :p, :s, :store, :kg, :note, :ref, :t) RETURNING id
@@ -204,6 +206,39 @@ async def start_run(body: RunStart, db: AsyncSession = Depends(get_db_session)):
                "by": body.recorded_by, "ref": f"{body.client_ref}-{b['code']}"})
     await db.commit()
     return {"code": code, "status": status, "input_kg": float(total)}
+
+
+class MillReceive(BaseModel):
+    received_kg: Decimal = Field(..., gt=0, max_digits=12, decimal_places=3)
+    received_by: Optional[str] = Field(default=None, max_length=80)
+    note: Optional[str] = Field(default=None, max_length=300)
+
+
+@router.post("/runs/{code}/receive")
+async def mill_receive(code: str, body: MillReceive, db: AsyncSession = Depends(get_db_session)):
+    """The mill confirms the coffee the store sent. The run then starts (dry: moisture check, wet: processing).
+    A weight more than 1 % off what the store sent is written in the run's note for the manager to see."""
+    r = (await db.execute(text("SELECT id, kind, status, input_kg, note FROM mill_runs WHERE code = :c FOR UPDATE"), {"c": code})).mappings().first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Run not found.")
+    if r["status"] != "ISSUED":
+        raise HTTPException(status_code=422, detail=f"{code} is already received.")
+    sent = Decimal(r["input_kg"])
+    got = q(body.received_kg)
+    if got > sent * Decimal("1.02"):
+        raise HTTPException(status_code=422, detail=f"More than the store sent ({sent:g} kg). Weigh again.")
+    diff = sent - got
+    note = r["note"] or ""
+    if sent and abs(diff) / sent > Decimal("0.01"):
+        note = (note + " · " if note else "") + f"Mill received {got:g} kg of {sent:g} kg sent ({diff:+g} kg)"
+    if body.note:
+        note = (note + " · " if note else "") + body.note
+    nxt = "CHECK" if r["kind"] == "DRY" else "PROCESSING"
+    await db.execute(text("""
+        UPDATE mill_runs SET status = :s, received_kg = :g, received_at = CURRENT_TIMESTAMP, received_by = :by, note = :n WHERE id = :id
+    """), {"s": nxt, "g": got, "by": body.received_by, "n": note or None, "id": r["id"]})
+    await db.commit()
+    return {"code": code, "status": nxt, "received_kg": float(got), "sent_kg": float(sent), "difference_kg": float(diff)}
 
 
 # ------------------------------------------------------------------ wet processing step

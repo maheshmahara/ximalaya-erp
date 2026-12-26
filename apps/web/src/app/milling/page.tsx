@@ -31,7 +31,7 @@ interface Run {
   kind: 'DRY' | 'WET';
   method: string | null;
   product_in: string;
-  status: 'CHECK' | 'PROCESSING' | 'DRYING' | 'READY' | 'DONE' | 'CANCELLED';
+  status: 'ISSUED' | 'CHECK' | 'PROCESSING' | 'DRYING' | 'READY' | 'DONE' | 'CANCELLED';
   input_kg: number;
   checked_kg: number | null;
   start_moisture_pct: number | null;
@@ -105,7 +105,7 @@ const OUT: Record<string, { label: string; color: string; hint?: string }> = {
   PULP: { label: 'Pulp & skin', color: '#c9a46a', hint: 'Not stocked' },
 };
 const STAGES: { key: string; label: string; statuses: Run['status'][]; hint: string }[] = [
-  { key: 'check', label: 'Moisture check', statuses: ['CHECK', 'PROCESSING'], hint: 'Weigh + 3 readings' },
+  { key: 'check', label: 'Moisture check', statuses: ['ISSUED', 'CHECK', 'PROCESSING'], hint: 'Weigh + 3 readings' },
   { key: 'drying', label: 'Drying', statuses: ['DRYING'], hint: 'Until 11 % or below' },
   { key: 'ready', label: 'Ready to mill', statuses: ['READY'], hint: 'Hull and grade' },
   { key: 'done', label: 'Milled', statuses: ['DONE'], hint: 'Last 60 days' },

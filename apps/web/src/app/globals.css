@@ -356,3 +356,56 @@ body {
 .step-body .grid { gap: 0.5rem; }
 .step-body button.min-h-12, .step-body .min-h-12 { min-height: 2.75rem; }
 .step-body .text-lg { font-size: 1rem; }
+
+/* To-do bubbles beside a roadmap station */
+.bubble-zone { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+.bubble {
+  position: absolute; display: grid; place-items: center; align-content: center; border-radius: 999px;
+  background: radial-gradient(120% 120% at 30% 20%, rgba(255,255,255,0.28), rgba(255,255,255,0) 45%), linear-gradient(180deg, rgba(60,56,52,0.6), rgba(28,26,24,0.74));
+  backdrop-filter: blur(22px) saturate(170%); -webkit-backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid rgba(255,255,255,0.22);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), inset 0 -6px 14px rgba(0,0,0,0.25), 0 14px 34px rgba(20,12,6,0.32);
+  color: #fff; transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 160ms ease-out;
+  animation: bubble-pop 420ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+.bubble-main { box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 0 0 3px rgba(212,156,61,0.55), 0 0 28px rgba(212,156,61,0.35), 0 16px 40px rgba(20,12,6,0.35); }
+.bubble:hover, .bubble.is-hot, .bubble:focus-visible { transform: scale(1.08); outline: none; }
+.bubble:active { transform: scale(0.95); }
+.bubble-step {
+  position: absolute; top: -4px; right: -4px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 999px;
+  background: radial-gradient(circle at 35% 30%, #f7d590, #d49c3d 60%, #a66f1e); color: #1e1d21; font-size: 11px; font-weight: 700;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+}
+.bubble-ic { display: grid; place-items: center; }
+.bubble-ic svg { width: 24px; height: 24px; }
+.bubble-count {
+  position: absolute; top: -3px; right: -3px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; display: grid; place-items: center;
+  background: #8fd16a; color: #14290b; font-size: 11px; font-weight: 700; box-shadow: 0 0 0 2px rgba(30,28,26,0.9);
+}
+.bubble-label, .bubble-caption {
+  position: absolute; text-align: center; padding: 4px 8px; border-radius: 12px; pointer-events: none;
+  background: rgba(255,255,255,0.78); backdrop-filter: blur(16px) saturate(170%); -webkit-backdrop-filter: blur(16px) saturate(170%);
+  box-shadow: 0 4px 14px rgba(30,20,10,0.12); animation: bubble-fade 260ms ease-out both;
+}
+.bubble-caption { pointer-events: auto; }
+.bubble-label.is-hot { z-index: 2; background: rgba(255,255,255,0.95); }
+.bubble-line { fill: none; stroke: rgba(212,156,61,0.75); stroke-width: 1.5; stroke-dasharray: 220; stroke-dashoffset: 220; animation: bubble-draw 420ms cubic-bezier(0.32,0.72,0,1) both; }
+@keyframes bubble-pop { from { opacity: 0; transform: scale(0.3); } to { opacity: 1; transform: scale(1); } }
+@keyframes bubble-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes bubble-draw { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .bubble, .bubble-label, .bubble-caption { animation: apple-fade 160ms ease-out both; }
+  .bubble-line { animation: none; stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .bubble { background: #2a2724; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .bubble-label, .bubble-caption { background: #fff; backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+.bubble-halo {
+  position: absolute; border-radius: 999px; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(255,250,242,0.92), rgba(255,250,242,0.7) 62%, rgba(255,250,242,0) 100%);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  -webkit-mask-image: radial-gradient(closest-side, #000 70%, transparent 100%); mask-image: radial-gradient(closest-side, #000 70%, transparent 100%);
+  animation: bubble-fade 240ms ease-out both;
+}

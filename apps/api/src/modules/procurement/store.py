@@ -26,7 +26,19 @@ MOISTURE_LIMITS = {
     "PARCHMENT": (12.5, 13.5),
     "GREEN_BEANS": (12.5, 13.0),
 }
-CHECK_EVERY_DAYS = 14
+CHECK_EVERY_DAYS = 14  # how often stored coffee gets a moisture check; the store team sets it (weekly, monthly, 3-monthly…)
+SCHEDULES = {7: "every week", 14: "every 2 weeks", 30: "every month", 90: "every 3 months"}
+
+
+async def load_schedule(db: AsyncSession) -> int:
+    global CHECK_EVERY_DAYS
+    v = (await db.execute(text("SELECT value FROM app_settings WHERE key = 'store_schedule'"))).scalar()
+    try:
+        d = int((v if isinstance(v, dict) else json.loads(v or "{}")).get("moisture_check_days", 14))
+        CHECK_EVERY_DAYS = d if d in SCHEDULES else 14
+    except (ValueError, TypeError, AttributeError):
+        CHECK_EVERY_DAYS = 14
+    return CHECK_EVERY_DAYS
 RACK_KG = Decimal("240")
 BOX_KG = Decimal("240")  # each of the 12 boxes of a Ximalaya rack holds 240 kg
 ADJUST_REASONS = ("DRYING_LOSS", "SPILLAGE", "DAMAGE", "PEST", "CORRECTION", "OTHER")
@@ -152,6 +164,7 @@ def _worst(bs):
 @router.get("/overview")
 async def overview(location_id: Optional[UUID] = None, db: AsyncSession = Depends(get_db_session)):
     loc = await default_store(db, location_id)
+    await load_schedule(db)
     rows = (await db.execute(text(BATCH_SQL + " WHERE b.location_id = :l AND b.status = 'IN_STOCK'"), {"l": loc})).mappings().all()
     batches = [batch_json(r) for r in rows]
     by_product = {}
@@ -241,8 +254,33 @@ async def store_today(location_id: Optional[UUID] = None, db: AsyncSession = Dep
     }
 
 
+@router.get("/moisture-schedule")
+async def get_schedule(db: AsyncSession = Depends(get_db_session)):
+    d = await load_schedule(db)
+    return {"days": d, "label": SCHEDULES[d], "choices": [{"days": k, "label": v} for k, v in SCHEDULES.items()]}
+
+
+class ScheduleIn(BaseModel):
+    days: int
+    set_by: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.put("/moisture-schedule")
+async def set_schedule(body: ScheduleIn, db: AsyncSession = Depends(get_db_session)):
+    """How often every stored batch gets a moisture check (weekly, every 2 weeks, monthly, every 3 months)."""
+    if body.days not in SCHEDULES:
+        raise HTTPException(status_code=422, detail="Choose every week, every 2 weeks, every month or every 3 months.")
+    await db.execute(text("""
+        INSERT INTO app_settings (key, value, updated_at) VALUES ('store_schedule', CAST(:v AS jsonb), now())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+    """), {"v": json.dumps({"moisture_check_days": body.days, "set_by": body.set_by})})
+    await db.commit()
+    return await get_schedule(db)
+
+
 @router.get("/batches/{code}")
 async def batch_detail(code: str, db: AsyncSession = Depends(get_db_session)):
+    await load_schedule(db)
     r = (await db.execute(text(BATCH_SQL + " WHERE b.code = :c"), {"c": code})).mappings().first()
     if not r:
         raise HTTPException(status_code=404, detail="Batch not found.")

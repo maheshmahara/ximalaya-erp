@@ -14,7 +14,7 @@ import type { Task, Work } from '@/components/workspace/jobForms';
 const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
 export interface StepTarget {
-  stage: string;
+  stages: string[];
   types: Task['type'][];
   title: string;
   step: string;
@@ -33,7 +33,7 @@ export function StepSheet({ target, from, onClose, onSaved }: { target: StepTarg
   const closing = useRef(false);
   const reduce = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  const tasks = (w?.tasks ?? []).filter((t) => t.stage === target.stage && target.types.includes(t.type) && FORMS[t.type]);
+  const tasks = (w?.tasks ?? []).filter((t) => target.stages.includes(t.stage) && target.types.includes(t.type) && FORMS[t.type]);
   const load = useCallback(async () => {
     try {
       const r = await fetch('/api/procurement/flow/work', { cache: 'no-store' });
@@ -49,7 +49,7 @@ export function StepSheet({ target, from, onClose, onSaved }: { target: StepTarg
   }, []);
   useEffect(() => {
     load().then((d) => {
-      const list = (d?.tasks ?? []).filter((t) => t.stage === target.stage && target.types.includes(t.type) && FORMS[t.type]);
+      const list = (d?.tasks ?? []).filter((t) => target.stages.includes(t.stage) && target.types.includes(t.type) && FORMS[t.type]);
       if (list.length === 1) setOpenId(list[0].id); // one job: straight into its form
     });
   }, [load, target]);
@@ -94,7 +94,7 @@ export function StepSheet({ target, from, onClose, onSaved }: { target: StepTarg
     onSaved();
     load().then((d) => {
       // the next job of the same step, if any
-      const next = (d?.tasks ?? []).find((x) => x.stage === target.stage && target.types.includes(x.type) && FORMS[x.type] && x.id !== openId);
+      const next = (d?.tasks ?? []).find((x) => target.stages.includes(x.stage) && target.types.includes(x.type) && FORMS[x.type] && x.id !== openId);
       setOpenId(next?.id ?? null);
     });
   };

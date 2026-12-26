@@ -23,9 +23,9 @@ ITEM_LIMIT = 300
 # The chain in order. `link` is the page where the work for that stage is done.
 STAGES = [
     ("intake", "Field intake", "Bought from farmers, still at the collection point", "/procurement/transfers"),
-    ("transit", "On the road", "Sent from a collection point, not yet received", "/procurement/transfers"),
-    ("store", "Place in store", "Received, waiting to be put in a store place (nothing moves on before that)", "/store"),
-    ("raw", "Waiting to process", "Cherry and parchment at the mill or store", "/milling"),
+    ("transit", "Delivery & schedule", "On a delivery from a collection point to the store", "/procurement/transfers"),
+    ("store", "Store receive", "Received: moisture, sacks and a store place (nothing moves on before that)", "/store"),
+    ("raw", "Milling plan", "In a store place, waiting to be sent to the mill", "/milling"),
     ("wet", "Wet processing & drying", "Pulping, fermenting and drying cherry", "/milling"),
     ("dry", "Dry milling", "Moisture check, hulling, screen grading", "/milling"),
     ("green", "Green coffee", "Graded green beans in the Central store", "/roasting"),
@@ -185,9 +185,12 @@ async def overview(db: AsyncSession = Depends(get_db_session)):
         SELECT code, kind, method, product_in, status, input_kg, moisture_pct, target_moisture_pct, ready_at, started_at AS t
         FROM mill_runs WHERE status NOT IN ('DONE', 'CANCELLED') ORDER BY started_at
     """)).mappings():
-        st = {"CHECK": "Moisture check", "PROCESSING": "Processing", "DRYING": "Drying", "READY": "Ready to finish"}.get(r["status"], r["status"])
+        st = {"ISSUED": "Sent by the store, mill to receive", "CHECK": "Moisture check", "PROCESSING": "Processing", "DRYING": "Drying",
+              "READY": "Ready to finish"}.get(r["status"], r["status"])
         att = None
-        if r["status"] == "READY":
+        if r["status"] == "ISSUED":
+            att = "Mill: receive it before milling"
+        elif r["status"] == "READY":
             att = "Ready: weigh the output and finish the run"
         elif r["status"] == "DRYING" and r["ready_at"] is not None and r["ready_at"] < now:
             att = "Drying time is up: take moisture again"
@@ -708,6 +711,41 @@ async def work(db: AsyncSession = Depends(get_db_session)):
              "method": ((last_method if last_method in proc["wet_methods"] else None) or (proc["wet_methods"] or ["WASHED"])[0]) if red else None,
              "kg": f(b["kg"])},
             {"max_kg": f(b["kg"]), "methods": proc["wet_methods"]},
+        ))
+
+    # --- 4. sent from the store, waiting for the mill to receive it
+    for r in (await q("""
+        SELECT r.code, r.kind, r.method, r.product_in, r.input_kg, r.started_at FROM mill_runs r WHERE r.status = 'ISSUED' ORDER BY r.started_at
+    """)).mappings():
+        tasks.append(_task(
+            f"recv:{r['code']}", "mill_receive", "wet" if r["kind"] == "WET" else "dry", [r["code"]],
+            f"Receive at the mill: {PNAME.get(r['product_in'], '')}", f"{r['code']} · sent by the store, weigh it in",
+            r["input_kg"], r["started_at"], r["product_in"], "Sent over a day ago" if (age_days(r["started_at"]) or 0) > 1 else None,
+            "Receive", {"received_kg": f(r["input_kg"])}, {"run": r["code"], "kind": r["kind"], "sent_kg": f(r["input_kg"])},
+        ))
+
+    # --- store: moisture checks on the store's schedule, and anything too wet
+    from apps.api.src.modules.procurement.store import MOISTURE_LIMITS, load_schedule
+    every = await load_schedule(db)
+    for b in (await q("""
+        SELECT b.code, b.product, b.kg, b.last_moisture_pct AS m, b.last_checked_at AS t, b.created_at, p.code AS pos, l.name AS loc
+        FROM stock_batches b JOIN stock_locations l ON l.id = b.location_id LEFT JOIN store_positions p ON p.id = b.position_id
+        WHERE b.status = 'IN_STOCK' AND b.kg > 0 AND b.position_id IS NOT NULL AND b.product = ANY(:prods)
+          AND (b.last_checked_at IS NULL OR b.last_checked_at < now() - make_interval(days => :d)
+               OR b.last_moisture_pct > (CASE b.product WHEN 'DRY_CHERRY' THEN 12.5 WHEN 'PARCHMENT' THEN 12.5 ELSE 12.5 END))
+        ORDER BY b.last_checked_at NULLS FIRST LIMIT 60
+    """, {"prods": list(MOISTURE_LIMITS), "d": every})).mappings():
+        lim = MOISTURE_LIMITS[b["product"]]
+        wet = b["m"] is not None and float(b["m"]) > lim[1]
+        watch = b["m"] is not None and float(b["m"]) > lim[0]
+        tasks.append(_task(
+            f"moist:{b['code']}", "moisture", "store", [b["code"]],
+            f"Moisture check: {PNAME[b['product']]}",
+            " · ".join(x for x in (b["code"], b["pos"], b["m"] is not None and f"last {f(b['m'])} %",
+                                    f"checked {age_days(b['t'])} d ago" if b["t"] else "never checked") if x),
+            b["kg"], b["t"] or b["created_at"], b["product"],
+            "Too wet: re-dry and check again" if wet else "Getting damp: keep an eye on it" if watch else None,
+            "Take readings", {"readings": []}, {"limits": list(lim), "every_days": every},
         ))
 
     # --- 4/5. mill runs under way

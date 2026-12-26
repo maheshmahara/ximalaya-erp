@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 export type Stage = 'intake' | 'transit' | 'store' | 'raw' | 'wet' | 'dry' | 'green' | 'rest' | 'cupping' | 'ready' | 'packed';
 export interface Task {
   id: string;
-  type: 'dispatch' | 'receive' | 'put_away' | 'mill_start' | 'process' | 'check' | 'finish' | 'roast' | 'sample' | 'final' | 'pack' | 'wait' | 'rejected' | 'sell';
+  type: 'dispatch' | 'receive' | 'put_away' | 'mill_start' | 'process' | 'check' | 'finish' | 'roast' | 'sample' | 'final' | 'pack' | 'wait' | 'rejected' | 'sell' | 'mill_receive' | 'moisture';
   stage: Stage;
   codes: string[];
   title: string;
@@ -339,7 +339,7 @@ export function ReceiveForm({ t, done, fail }: FormProps) {
       {edit && (
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           {items.map((i) => (
-            <Stepper key={i.lot_id} label={`${i.farmer} · ${PNAME[i.product]} · sent ${i.sent_kg}`} value={wt[i.lot_id]} step={0.5} max={i.sent_kg * 1.05} onChange={(v) => setWt({ ...wt, [i.lot_id]: v })} unit="kg" />
+            <Stepper key={i.lot_id} label={`${i.farmer} · ${(PNAME[i.product] ?? i.product)} · sent ${i.sent_kg}`} value={wt[i.lot_id]} step={0.5} max={i.sent_kg * 1.05} onChange={(v) => setWt({ ...wt, [i.lot_id]: v })} unit="kg" />
           ))}
         </div>
       )}
@@ -349,7 +349,7 @@ export function ReceiveForm({ t, done, fail }: FormProps) {
           {groups.map((g) => (
             <div key={g.key}>
               <div className="mb-1 text-sm text-ink">
-                {PNAME[g.product]}
+                {(PNAME[g.product] ?? g.product)}
                 {g.kind === 'MICRO' ? ' micro-lot' : ''} <span className="text-muted">· about {kg(g.kg)}</span>
               </div>
               <PlaceChips options={g.options} value={places[g.key] ?? null} onChange={(v) => setPlaces({ ...places, [g.key]: v })} />
@@ -481,8 +481,9 @@ export function MillStartForm({ t, done, fail }: FormProps) {
         disabled={wet && !method}
         onClick={() =>
           run(async () => {
-            const r = await post('/api/procurement/milling/runs', { client_ref: ref(), kind: t.prefill.kind, method: wet ? method : null, inputs: [{ batch_code: t.codes[0], kg: amount }] });
-            done(`${r.code} started with ${kg(amount)}.`, [r.code]);
+            // the store hands it over; milling starts once the mill has received it
+            const r = await post('/api/procurement/milling/runs', { client_ref: ref(), kind: t.prefill.kind, method: wet ? method : null, inputs: [{ batch_code: t.codes[0], kg: amount }], handover: true });
+            done(`${r.code}: ${kg(amount)} sent to the mill. The mill receives it next.`, [r.code]);
           }, fail)
         }
       >
@@ -843,9 +844,288 @@ export function PackForm({ t, w, done, fail }: FormProps) {
   );
 }
 
+/* ------------------------------------------------------------------ store receive, moisture, mill handover */
+
+/** Moisture readings as tap-to-add chips with their average. */
+export function Readings({ value, onChange, limits }: { value: number[]; onChange: (v: number[]) => void; limits?: [number, number] }) {
+  const [txt, setTxt] = useState('');
+  const add = () => {
+    const v = parseFloat(txt.replace(',', '.'));
+    if (v > 0 && v < 60) {
+      onChange([...value, v]);
+      setTxt('');
+    }
+  };
+  const avg = value.length ? Math.round((value.reduce((a, x) => a + x, 0) / value.length) * 10) / 10 : null;
+  const tone = avg == null || !limits ? 'text-ink' : avg > limits[1] ? 'text-cherry' : avg > limits[0] ? 'text-honey' : 'text-leaf';
+  return (
+    <div>
+      <div className="flex gap-2">
+        <input inputMode="decimal" value={txt} onChange={(e) => setTxt(e.target.value.replace(/[^0-9.,]/g, ''))} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="e.g. 11.8" aria-label="Moisture reading %" className="h-12 min-w-0 flex-1 rounded-xl border border-line bg-white px-3 text-lg text-ink" />
+        <button type="button" onClick={add} className="min-h-12 rounded-xl bg-[#1e1d21] px-5 text-sm font-semibold text-white">
+          Add
+        </button>
+      </div>
+      {value.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {value.map((v, i) => (
+            <button key={i} type="button" onClick={() => onChange(value.filter((_, j) => j !== i))} aria-label={`Remove ${v}`} className="rounded-full bg-line/60 px-3 py-1 text-sm text-ink">
+              {v} % ×
+            </button>
+          ))}
+          <span className="ml-1 text-sm text-muted">
+            average <b className={`tabular ${tone}`}>{avg} %</b>
+            {limits && avg != null && <span className="ml-1">{avg > limits[1] ? '· too wet, re-dry' : avg > limits[0] ? '· getting damp' : '· fine'}</span>}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const STORE_LIMITS: Record<string, [number, number]> = { DRY_CHERRY: [12.5, 14.0], PARCHMENT: [12.5, 13.5], GREEN_BEANS: [12.5, 13.0] };
+
+/** Store receive, in the order the store works: 1 moisture, 2 sacks, 3 free place, 4 place it. */
+export function StoreReceiveForm({ t, done, fail }: FormProps) {
+  const items: { lot_id: string; code: string; product: string; farmer: string; sent_kg: number }[] = t.data.items;
+  const groups: PlaceGroup[] = t.data.groups ?? [];
+  const [step, setStep] = useState(0);
+  const [wt, setWt] = useState<Record<string, number>>(t.prefill.weights);
+  const [moist, setMoist] = useState<Record<string, number[]>>({});
+  const [bags, setBags] = useState<Record<string, number>>(() => Object.fromEntries(groups.map((g) => [g.key, Math.max(1, Math.round(g.kg / 50))])));
+  const [places, setPlaces] = useState<Record<string, string>>(t.prefill.places ?? {});
+  const [by, setBy] = useState('');
+  const { busy, run } = useBusy();
+  const steps = ['Moisture', 'Sacks', 'Free place', 'Place it'];
+  const avg = (l: number[]) => (l.length ? Math.round((l.reduce((a, x) => a + x, 0) / l.length) * 10) / 10 : null);
+  const moistOk = items.every((i) => (moist[i.lot_id]?.length ?? 0) >= 1);
+  const placesOk = !t.data.needs_place || groups.every((g) => places[g.key]);
+  const got = items.reduce((a, i) => a + (wt[i.lot_id] ?? 0), 0);
+  const sent = items.reduce((a, i) => a + i.sent_kg, 0);
+  const canNext = [moistOk, groups.every((g) => (bags[g.key] ?? 0) > 0), placesOk, true][step];
+  return (
+    <>
+      <ol className="mb-4 grid grid-cols-4 gap-1.5" aria-label="Steps">
+        {steps.map((l, i) => (
+          <li key={l}>
+            <button type="button" onClick={() => i < step && setStep(i)} className="w-full text-left" aria-current={i === step ? 'step' : undefined}>
+              <span className={`block h-1.5 rounded-full ${i <= step ? 'bg-[#1e1d21]' : 'bg-line'}`} />
+              <span className={`mt-1 block truncate text-[11px] ${i === step ? 'font-semibold text-ink' : 'text-muted'}`}>
+                {i + 1}. {l}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      {step === 0 && (
+        <div className="space-y-4">
+          <p className="text-sm text-muted">First check the moisture of what arrived: a reading from a few sacks of each delivery.</p>
+          {items.map((i) => (
+            <div key={i.lot_id}>
+              <div className="mb-1 flex items-baseline justify-between gap-2 text-sm">
+                <span className="truncate font-semibold text-ink">
+                  {i.farmer} · {(PNAME[i.product] ?? i.product)}
+                </span>
+                <span className="shrink-0 text-xs text-muted">{i.code}</span>
+              </div>
+              <Readings value={moist[i.lot_id] ?? []} onChange={(v) => setMoist({ ...moist, [i.lot_id]: v })} limits={STORE_LIMITS[i.product]} />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {step === 1 && (
+        <div className="space-y-3">
+          <p className="text-sm text-muted">Weigh it in and fill the sacks. Change a weight only if it is different from what was sent.</p>
+          {items.map((i) => (
+            <Stepper key={i.lot_id} label={`${i.farmer} · sent ${kg(i.sent_kg)}`} value={wt[i.lot_id]} step={0.5} max={i.sent_kg * 1.05} onChange={(v) => setWt({ ...wt, [i.lot_id]: v })} unit="kg" />
+          ))}
+          <div className={`rounded-xl px-3 py-2 text-sm ${sent - got > 0.05 ? 'bg-honey-soft text-honey' : 'bg-white text-ink'}`}>
+            Arrived {kg(got)} of {kg(sent)}
+            {sent - got > 0.05 ? ` · ${kg(sent - got)} less` : ' · all arrived'}
+          </div>
+          {groups.map((g) => (
+            <Stepper key={g.key} label={`Sacks for ${(PNAME[g.product] ?? g.product)}${g.kind === 'MICRO' ? ' micro-lot' : ''} (about ${kg(g.kg)})`} value={bags[g.key] ?? 1} step={1} min={1} onChange={(v) => setBags({ ...bags, [g.key]: Math.round(v) })} unit="sacks" digits={0} />
+          ))}
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="space-y-4">
+          <p className="text-sm text-muted">Free places in the store, best fit first. The bar shows how full each place already is.</p>
+          {groups.map((g) => (
+            <div key={g.key}>
+              <div className="mb-1.5 text-sm font-semibold text-ink">
+                {(PNAME[g.product] ?? g.product)}
+                {g.kind === 'MICRO' ? ' micro-lot' : ''} <span className="font-normal text-muted">· {kg(g.kg)} · {bags[g.key]} sacks</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {g.options.slice(0, 9).map((o) => {
+                  const cap = (o.free_kg ?? 0) + o.used_kg;
+                  const pct = cap ? Math.round((o.used_kg / cap) * 100) : 0;
+                  const on = places[g.key] === o.id;
+                  return (
+                    <button key={o.id} type="button" disabled={!o.fits} onClick={() => setPlaces({ ...places, [g.key]: o.id })} aria-pressed={on} className={`rounded-xl border p-2.5 text-left transition disabled:opacity-40 ${on ? 'border-[#1e1d21] bg-[#1e1d21] text-white' : 'border-line bg-white text-ink'}`}>
+                      <span className="block text-sm font-semibold">{o.code}</span>
+                      <span className={`mt-1 block h-1.5 overflow-hidden rounded-full ${on ? 'bg-white/25' : 'bg-line'}`}>
+                        <span className={`block h-full ${pct > 80 ? 'bg-honey' : on ? 'bg-white' : 'bg-leaf'}`} style={{ width: `${pct}%` }} />
+                      </span>
+                      <span className={`mt-1 block text-[11px] ${on ? 'text-white/75' : 'text-muted'}`}>{o.free_kg != null ? `${Math.round(o.free_kg)} kg free` : 'open space'}{o.fits ? '' : ' · too small'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          {!t.data.needs_place && <p className="text-sm text-muted">This store has no places set up: it goes in as it is.</p>}
+        </div>
+      )}
+
+      {step === 3 && (
+        <div className="space-y-2 text-sm">
+          {groups.map((g) => {
+            const o = g.options.find((x) => x.id === places[g.key]);
+            const ms = items.filter((i) => (g.kind === 'MICRO' ? i.lot_id === g.key : i.product === g.product)).flatMap((i) => moist[i.lot_id] ?? []);
+            return (
+              <div key={g.key} className="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2.5">
+                <span className="min-w-0">
+                  <span className="block font-semibold text-ink">{(PNAME[g.product] ?? g.product)}</span>
+                  <span className="block text-xs text-muted">
+                    {kg(g.kg)} · {bags[g.key]} sacks · moisture {avg(ms) ?? '—'} %
+                  </span>
+                </span>
+                <span className="shrink-0 rounded-full bg-[#1e1d21] px-3 py-1 text-xs font-semibold text-white">{o?.code ?? 'no place'}</span>
+              </div>
+            );
+          })}
+          <div className="pt-1">
+            <Txt label="Received by" value={by} onChange={setBy} />
+          </div>
+        </div>
+      )}
+
+      {step < 3 ? (
+        <Go disabled={!canNext} onClick={() => setStep(step + 1)}>
+          Next: {steps[step + 1]}
+        </Go>
+      ) : (
+        <Go
+          busy={busy}
+          disabled={!placesOk || !moistOk}
+          onClick={() =>
+            run(async () => {
+              const r = await post(`/api/procurement/transfers/${t.data.id}/receive`, {
+                received_by: by || null,
+                places: t.data.needs_place ? places : null,
+                bags,
+                items: items.map((i) => ({ lot_id: i.lot_id, received_kg: wt[i.lot_id] ?? i.sent_kg, moisture_readings: moist[i.lot_id] ?? null })),
+              });
+              const bs: { code: string; place?: string | null }[] = r.batches ?? [];
+              done(`${r.code} received: ${kg(r.received_kg)} into ${bs.map((b) => `${b.code}${b.place ? ` in ${b.place}` : ''}`).join(', ')}.`, bs.map((b) => b.code));
+            }, fail)
+          }
+        >
+          Place in the store · {kg(got)}
+        </Go>
+      )}
+    </>
+  );
+}
+
+/** A moisture check on a stored batch, and how often the store checks. */
+export function MoistureCheckForm({ t, done, fail }: FormProps) {
+  const [list, setList] = useState<number[]>([]);
+  const [by, setBy] = useState('');
+  const [every, setEvery] = useState<number>(t.data.every_days ?? 14);
+  const { busy, run } = useBusy();
+  const lim = t.data.limits as [number, number] | undefined;
+  const setSchedule = async (d: number) => {
+    setEvery(d);
+    try {
+      const r = await fetch('/api/procurement/store/moisture-schedule', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ days: d }) });
+      if (!r.ok) throw new Error('Could not save the schedule');
+    } catch (e) {
+      fail(e instanceof Error ? e.message : 'Could not save the schedule');
+    }
+  };
+  return (
+    <>
+      <p className="mb-2 text-sm text-muted">Take readings from different sacks.{lim ? ` Fine up to ${lim[0]} %, re-dry above ${lim[1]} %.` : ''}</p>
+      <Readings value={list} onChange={setList} limits={lim} />
+      <div className="mt-3">
+        <Txt label="Checked by" value={by} onChange={setBy} />
+      </div>
+      <Go
+        busy={busy}
+        disabled={!list.length}
+        onClick={() =>
+          run(async () => {
+            const r = await post<{ moisture_pct: number; flag: string | null }>(`/api/procurement/store/batches/${t.codes[0]}/moisture`, { client_ref: ref(), readings: list, recorded_by: by || null });
+            done(`${t.codes[0]}: ${r.moisture_pct} % moisture${r.flag === 'REDRY' ? ', re-dry it' : r.flag === 'WATCH' ? ', keep an eye on it' : ', fine'}.`, []);
+          }, fail)
+        }
+      >
+        Save {list.length || ''} reading{list.length === 1 ? '' : 's'}
+      </Go>
+      <div className="mt-4 rounded-xl bg-white px-3 py-3">
+        <div className="text-xs font-semibold text-ink">Check every stored batch</div>
+        <div className="mt-2 grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Moisture check schedule">
+          {[
+            [7, 'Weekly'],
+            [14, '2 weeks'],
+            [30, 'Monthly'],
+            [90, '3 months'],
+          ].map(([d, l]) => (
+            <button key={d} type="button" role="radio" aria-checked={every === d} onClick={() => setSchedule(d as number)} className={`min-h-10 rounded-lg text-xs font-semibold ${every === d ? 'bg-[#1e1d21] text-white' : 'bg-line/60 text-ink'}`}>
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** The mill confirms what the store sent, then milling starts. */
+export function MillReceiveForm({ t, done, fail }: FormProps) {
+  const [got, setGot] = useState<number>(t.prefill.received_kg ?? t.data.sent_kg);
+  const [by, setBy] = useState('');
+  const { busy, run } = useBusy();
+  const sent = t.data.sent_kg as number;
+  const diff = Math.round((sent - got) * 100) / 100;
+  return (
+    <>
+      <p className="mb-3 text-sm text-muted">The store sent {kg(sent)}. Weigh what reached the mill.</p>
+      <Stepper label="Received at the mill" value={got} step={0.5} min={0} max={sent * 1.02} onChange={setGot} unit="kg" big />
+      <div className={`mt-2 rounded-xl px-3 py-2 text-sm ${Math.abs(diff) > sent * 0.01 ? 'bg-honey-soft text-honey' : 'bg-white text-ink'}`}>
+        {Math.abs(diff) < 0.01 ? 'Same as sent' : `${kg(Math.abs(diff))} ${diff > 0 ? 'less' : 'more'} than sent`}
+        {Math.abs(diff) > sent * 0.01 ? ' · noted for the manager' : ''}
+      </div>
+      <div className="mt-3">
+        <Txt label="Received by" value={by} onChange={setBy} />
+      </div>
+      <Go
+        busy={busy}
+        disabled={got <= 0}
+        onClick={() =>
+          run(async () => {
+            const r = await post(`/api/procurement/milling/runs/${t.codes[0]}/receive`, { received_kg: got, received_by: by || null });
+            done(`${r.code} received at the mill: ${kg(r.received_kg)}. ${t.data.kind === 'DRY' ? 'Next: moisture check before hulling.' : 'Next: pulping and fermentation.'}`, [r.code]);
+          }, fail)
+        }
+      >
+        Receive {kg(got)}
+      </Go>
+    </>
+  );
+}
+
 export const FORMS: Partial<Record<Task['type'], (p: FormProps) => JSX.Element>> = {
   dispatch: DispatchForm,
-  receive: ReceiveForm,
+  receive: StoreReceiveForm,
+  mill_receive: MillReceiveForm,
+  moisture: MoistureCheckForm,
   put_away: PutAwayForm,
   mill_start: MillStartForm,
   process: ProcessForm,

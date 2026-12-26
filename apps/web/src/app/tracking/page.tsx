@@ -5,7 +5,9 @@
  * Tap a stage to see what is in it; tap anything to see its whole journey (back to the farmers,
  * forward to the bags). Any code works in the search: lot, transfer, batch, mill run, roast, sample, pack.
  */
-import { RULES, RoutePopover, useHoverPopover } from '@/components/tracking/routes';
+import { RULES, useHoverPopover } from '@/components/tracking/routes';
+import { BubbleMenu } from '@/components/tracking/BubbleMenu';
+import type { Work } from '@/components/workspace/jobForms';
 import { IntakeSheet } from '@/components/tracking/IntakeSheet';
 import { StepSheet, type StepTarget } from '@/components/tracking/StepSheet';
 import Link from 'next/link';
@@ -583,7 +585,9 @@ export default function TrackingPage() {
     return () => window.removeEventListener('scroll', off);
   }, [pop]);
 
+  const [work, setWork] = useState<Work | null>(null);
   const load = useCallback(() => {
+    api<Work>('/api/procurement/flow/work').then(setWork).catch(() => undefined);
     api<Overview>('/api/procurement/flow/overview')
       .then((o) => {
         setOv(o);
@@ -680,43 +684,60 @@ export default function TrackingPage() {
         )}
       </div>
       {code && <JourneySheet code={code} onClose={() => setCode(null)} onOpen={open} />}
-      {ov && pop.open && anchor && (
-        <RoutePopover
-          k={pop.open}
-          step={STATION[pop.open].step}
-          steps={Object.fromEntries(Object.entries(STATION).map(([k, v]) => [k, v.step]))}
-          count={ov.stages.find((x) => x.key === pop.open)?.count ?? 0}
-          onJob={(j, label, from) => {
-            const k = pop.open!;
-            const route = RULES[k].routes.find((x) => x.label === label);
-            pop.close();
-            setJob({ target: { stage: j.stage, types: j.types as StepTarget['types'], title: label, step: STATION[k].step, href: route?.href }, from });
-          }}
-          onDetail={() => {
-            const k = pop.open!;
-            pop.close();
-            pick(k);
-            setDetail(k);
-          }}
-          onNext={(n) => {
-            pick(n);
-            const el = Array.from(document.querySelectorAll<HTMLElement>(`[data-station="${n}"]`)).find((x) => x.offsetParent);
-            if (el) {
-              setAnchor(el.getBoundingClientRect());
-              pop.show(n, 0);
-            }
-          }}
-          title={ov.stages.find((x) => x.key === pop.open)?.title ?? ''}
-          titles={Object.fromEntries(ov.stages.map((x) => [x.key, x.title]))}
-          anchor={anchor}
-          onEnter={pop.keep}
-          onLeave={() => pop.hide()}
-          onScreen={(scr, from) => {
-            pop.close();
-            setSheet({ mode: scr === 'intake-store' ? 'store' : 'point', from });
-          }}
-        />
-      )}
+      {ov && pop.open && anchor && (() => {
+        const k = pop.open;
+        const routes = RULES[k].routes;
+        const tasksOf = (r: (typeof routes)[number]) => (work?.tasks ?? []).filter((t) => r.job && r.job.stages.includes(t.stage) && r.job.types.includes(t.type));
+        const counts = Object.fromEntries(routes.map((r) => [r.key, tasksOf(r).length]));
+        const all = new Set(routes.flatMap((r) => tasksOf(r).map((t) => t.id)));
+        const stTitle = ov.stages.find((x) => x.key === k)?.title ?? '';
+        const openTodo = (from: DOMRect) => {
+          pop.close();
+          const jobs = routes.filter((r) => r.job);
+          if (!jobs.length || (all.size === 0 && routes.some((r) => r.screen))) {
+            const scr = routes.find((r) => r.screen)?.screen;
+            if (scr) return setSheet({ mode: scr === 'intake-store' ? 'store' : 'point', from });
+          }
+          setJob({
+            target: {
+              stages: Array.from(new Set(jobs.flatMap((r) => r.job!.stages))),
+              types: Array.from(new Set(jobs.flatMap((r) => r.job!.types))) as StepTarget['types'],
+              title: `To do · ${stTitle}`,
+              step: STATION[k].step,
+              href: jobs[0]?.href,
+            },
+            from,
+          });
+        };
+        return (
+          <BubbleMenu
+            k={k}
+            step={STATION[k].step}
+            title={stTitle}
+            anchor={anchor}
+            counts={counts}
+            total={all.size}
+            here={ov.stages.find((x) => x.key === k)?.count ?? 0}
+            nextTitles={RULES[k].next.map((n) => ov.stages.find((x) => x.key === n)?.title ?? n)}
+            onDetail={() => {
+              pop.close();
+              pick(k);
+              setDetail(k);
+            }}
+            onTodo={openTodo}
+            onBranch={(r, from) => {
+              pop.close();
+              setJob({ target: { stages: r.job!.stages, types: r.job!.types as StepTarget['types'], title: r.label, step: STATION[k].step, href: r.href }, from });
+            }}
+            onScreen={(scr, from) => {
+              pop.close();
+              setSheet({ mode: scr === 'intake-store' ? 'store' : 'point', from });
+            }}
+            onEnter={pop.keep}
+            onLeave={() => pop.hide()}
+          />
+        );
+      })()}
       {detail && ov && (() => {
         const st = ov.stages.find((x) => x.key === detail);
         return st ? (

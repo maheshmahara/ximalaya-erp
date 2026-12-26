@@ -18,7 +18,9 @@ export interface Route {
   icon: ReactNode;
   /** a screen that opens over the roadmap */
   screen?: 'intake-store' | 'intake-point';
-  /** or the page where the step is done */
+  /** or the jobs of a step, done in a small sheet over the roadmap */
+  job?: { stage: string; types: string[] };
+  /** the page where the step is done in full */
   href?: string;
 }
 export interface StationRule {
@@ -50,59 +52,59 @@ export const RULES: Record<StageKey, StationRule> = {
     routes: [
       { key: 'desk', label: 'Farmer at the store desk', sub: 'Weigh, check, agree the rate, pay, then straight into a box', icon: ICON.scale, screen: 'intake-store' },
       { key: 'point', label: 'At a collection point', sub: 'Plot, signature, then it waits for the truck', icon: ICON.plus, screen: 'intake-point' },
-      { key: 'truck', label: 'Plan the truck', sub: 'Send what waits at the points to the store', icon: ICON.truck, href: '/workspace?stage=intake' },
+      { key: 'truck', label: 'Plan the truck', sub: 'Send what waits at the points to the store', icon: ICON.truck, job: { stage: 'intake', types: ['dispatch'] }, href: '/procurement/transfers' },
     ],
     next: ['transit', 'store'],
     rule: 'Every lot is weighed, checked for moisture and paid or owed before it moves.',
   },
   transit: {
-    routes: [{ key: 'receive', label: 'Receive at the store', sub: 'Weigh each lot in and put it in a box', icon: ICON.scale, href: '/store/room' }],
+    routes: [{ key: 'receive', label: 'Receive at the store', sub: 'Weigh each lot in and put it in a box', icon: ICON.scale, job: { stage: 'transit', types: ['receive'] }, href: '/store/room' }],
     next: ['store'],
     rule: 'Arrival weight is checked against what left; a loss over 2 % goes to a manager.',
   },
   store: {
-    routes: [{ key: 'place', label: 'Put in a box', sub: 'Best free place suggested', icon: ICON.box, href: '/store/room' }],
+    routes: [{ key: 'place', label: 'Put in a box', sub: 'Best free place suggested', icon: ICON.box, job: { stage: 'store', types: ['put_away'] }, href: '/store/room' }],
     next: ['raw'],
     rule: 'Nothing moves on until it is in a store place.',
   },
   raw: {
     routes: [
-      { key: 'wet', label: 'Start wet processing', sub: 'Red cherry: wash or honey, then dry', icon: ICON.drop, href: '/workspace?stage=raw' },
-      { key: 'dry', label: 'Start dry milling', sub: 'Dry cherry and parchment', icon: ICON.mill, href: '/workspace?stage=raw' },
+      { key: 'wet', label: 'Start wet processing', sub: 'Red cherry: wash or honey, then dry', icon: ICON.drop, job: { stage: 'raw', types: ['mill_start'] }, href: '/milling' },
+      { key: 'dry', label: 'Start dry milling', sub: 'Dry cherry and parchment', icon: ICON.mill, job: { stage: 'raw', types: ['mill_start'] }, href: '/milling' },
     ],
     next: ['wet', 'dry'],
     rule: 'Only from a store place. Red cherry goes to wet processing; dry cherry and parchment to milling.',
   },
   wet: {
-    routes: [{ key: 'check', label: 'Record a drying check', sub: 'Moisture until it is dry enough to mill', icon: ICON.drop, href: '/workspace?stage=wet' }],
+    routes: [{ key: 'check', label: 'Pulp, ferment and dry', sub: 'Process steps and moisture checks until dry', icon: ICON.drop, job: { stage: 'wet', types: ['process', 'check', 'finish'] }, href: '/milling' }],
     next: ['dry'],
     rule: 'It goes to milling once the moisture reading is in range.',
   },
   dry: {
-    routes: [{ key: 'finish', label: 'Finish milling', sub: 'Weigh screens 17 · 16 · 15, rejects and husk', icon: ICON.mill, href: '/workspace?stage=dry' }],
+    routes: [{ key: 'finish', label: 'Mill and grade', sub: 'Check, then weigh screens 17 · 16 · 15, rejects and husk', icon: ICON.mill, job: { stage: 'dry', types: ['check', 'finish'] }, href: '/milling' }],
     next: ['green'],
     rule: 'A yield more than 8 points off the expected goes to a manager.',
   },
   green: {
     routes: [
-      { key: 'roast', label: 'Roast', sub: 'From a store place, moisture fine', icon: ICON.flame, href: '/workspace?stage=green' },
-      { key: 'place', label: 'Put away', sub: 'New green coffee into a box', icon: ICON.box, href: '/store/room' },
+      { key: 'roast', label: 'Roast', sub: 'From a store place, moisture fine', icon: ICON.flame, job: { stage: 'green', types: ['roast'] }, href: '/roasting' },
+      { key: 'place', label: 'Put away', sub: 'New green coffee into a box', icon: ICON.box, job: { stage: 'green', types: ['put_away'] }, href: '/store/room' },
     ],
     next: ['rest'],
     rule: 'Coffee marked re-dry is locked until a new reading is fine.',
   },
   rest: {
-    routes: [{ key: 'sample', label: 'Take a cupping sample', sub: 'After the roast has rested', icon: ICON.cup, href: '/workspace?stage=rest' }],
+    routes: [{ key: 'sample', label: 'Take a cupping sample', sub: 'After the roast has rested', icon: ICON.cup, job: { stage: 'rest', types: ['sample', 'put_away'] }, href: '/roasting' }],
     next: ['cupping'],
     rule: 'Roast loss more than 2.5 points off the usual goes to a manager.',
   },
   cupping: {
-    routes: [{ key: 'score', label: 'Score the cups', sub: 'Fragrance to aftertaste, final score', icon: ICON.cup, href: '/roasting/cupping' }],
+    routes: [{ key: 'score', label: 'Final cupping score', sub: 'Record the result for each roast', icon: ICON.cup, job: { stage: 'cupping', types: ['final'] }, href: '/roasting/cupping' }],
     next: ['ready'],
     rule: 'A manager signs off the cupping result before it can be packed.',
   },
   ready: {
-    routes: [{ key: 'pack', label: 'Grind and pack', sub: 'Bags and drip boxes, labels', icon: ICON.bag, href: '/workspace?stage=ready' }],
+    routes: [{ key: 'pack', label: 'Grind and pack', sub: 'Bags and drip boxes, labels', icon: ICON.bag, job: { stage: 'ready', types: ['pack'] }, href: '/workspace?stage=ready' }],
     next: ['packed'],
     rule: 'Drip bags are filter ground first; the grind is ticked before packing.',
   },
@@ -156,6 +158,7 @@ export function RoutePopover({
   count,
   anchor,
   onScreen,
+  onJob,
   onDetail,
   onNext,
   onEnter,
@@ -169,6 +172,7 @@ export function RoutePopover({
   count: number;
   anchor: DOMRect;
   onScreen: (s: NonNullable<Route['screen']>, from: DOMRect) => void;
+  onJob: (job: NonNullable<Route['job']>, label: string, from: DOMRect) => void;
   onDetail: (from: DOMRect) => void;
   onNext: (k: StageKey) => void;
   onEnter: () => void;
@@ -214,11 +218,12 @@ export function RoutePopover({
       icon: x.icon,
       label: x.label,
       sub: x.sub,
-      href: x.screen ? undefined : x.href,
-      run: (el: HTMLElement) => x.screen && onScreen(x.screen, el.getBoundingClientRect()),
+      href: x.screen || x.job ? undefined : x.href,
+      run: (el: HTMLElement) => (x.screen ? onScreen(x.screen, el.getBoundingClientRect()) : x.job && onJob(x.job, x.label, el.getBoundingClientRect())),
     })),
   ];
-  const Btn = ({ it, big }: { it: (typeof items)[number]; big?: boolean }) => {
+  // a plain render function (not a component), so hovering does not remount the button under the pointer
+  const btn = (it: (typeof items)[number], big = false) => {
     const inner = (
       <>
         <span className={`glass-ic ${big ? 'glass-ic-accent' : ''}`}>{it.icon}</span>
@@ -240,7 +245,7 @@ export function RoutePopover({
       onBlur: () => setTip((t) => (t === it.key ? null : t)),
     };
     return (
-      <div className="relative">
+      <div key={it.key} className="relative">
         {it.href ? (
           <Link href={it.href} {...common}>
             {inner}
@@ -293,13 +298,9 @@ export function RoutePopover({
         {touch && <span className="text-[15px] font-semibold text-white">{title}</span>}
       </div>
       <span className="glass-sep" aria-hidden />
-      {items.map((it) => (
-        <Btn key={it.key} it={it} />
-      ))}
+      {items.map((it) => btn(it))}
       <span className="glass-sep" aria-hidden />
-      {extra.map((it) => (
-        <Btn key={it.key} it={it} />
-      ))}
+      {extra.map((it) => btn(it))}
     </div>
   );
 }

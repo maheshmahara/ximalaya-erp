@@ -350,3 +350,9 @@ body {
 .apple-toast > section.glass { margin-top: 0; box-shadow: none; }
 .glass-pill-touch { background: linear-gradient(180deg, rgba(48, 45, 42, 0.9), rgba(28, 26, 24, 0.94)); border-radius: 26px; }
 .glass-pill-touch .glass-chev { display: none; }
+
+/* Step sheet over the roadmap: a compact grouped form */
+.step-sheet { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; background: #f2f2f7; box-shadow: 0 30px 80px rgba(0,0,0,0.35); will-change: transform; }
+.step-body .grid { gap: 0.5rem; }
+.step-body button.min-h-12, .step-body .min-h-12 { min-height: 2.75rem; }
+.step-body .text-lg { font-size: 1rem; }

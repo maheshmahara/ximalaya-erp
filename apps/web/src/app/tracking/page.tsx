@@ -5,8 +5,9 @@
  * Tap a stage to see what is in it; tap anything to see its whole journey (back to the farmers,
  * forward to the bags). Any code works in the search: lot, transfer, batch, mill run, roast, sample, pack.
  */
-import { RoutePopover, useHoverPopover } from '@/components/tracking/routes';
+import { RULES, RoutePopover, useHoverPopover } from '@/components/tracking/routes';
 import { IntakeSheet } from '@/components/tracking/IntakeSheet';
+import { StepSheet, type StepTarget } from '@/components/tracking/StepSheet';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
@@ -566,6 +567,7 @@ export default function TrackingPage() {
   const pop = useHoverPopover();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const [detail, setDetail] = useState<StageKey | null>(null);
+  const [job, setJob] = useState<{ target: StepTarget; from: DOMRect } | null>(null);
   const [sheet, setSheet] = useState<{ mode: 'store' | 'point'; from: DOMRect | null } | null>(null);
   const hover: Hover = {
     show: (k, el, touch) => {
@@ -684,6 +686,12 @@ export default function TrackingPage() {
           step={STATION[pop.open].step}
           steps={Object.fromEntries(Object.entries(STATION).map(([k, v]) => [k, v.step]))}
           count={ov.stages.find((x) => x.key === pop.open)?.count ?? 0}
+          onJob={(j, label, from) => {
+            const k = pop.open!;
+            const route = RULES[k].routes.find((x) => x.label === label);
+            pop.close();
+            setJob({ target: { stage: j.stage, types: j.types as StepTarget['types'], title: label, step: STATION[k].step, href: route?.href }, from });
+          }}
           onDetail={() => {
             const k = pop.open!;
             pop.close();
@@ -723,6 +731,7 @@ export default function TrackingPage() {
           </div>
         ) : null;
       })()}
+      {job && <StepSheet target={job.target} from={job.from} onClose={() => setJob(null)} onSaved={load} />}
       {sheet && <IntakeSheet mode={sheet.mode} from={sheet.from} onClose={() => setSheet(null)} onSaved={load} />}
     </div>
   );

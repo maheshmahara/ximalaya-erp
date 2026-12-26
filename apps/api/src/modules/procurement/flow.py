@@ -730,14 +730,14 @@ async def work(db: AsyncSession = Depends(get_db_session)):
     for b in (await q("""
         SELECT b.code, b.product, b.kg, b.last_moisture_pct AS m, b.last_checked_at AS t, b.created_at, p.code AS pos, l.name AS loc
         FROM stock_batches b JOIN stock_locations l ON l.id = b.location_id LEFT JOIN store_positions p ON p.id = b.position_id
-        WHERE b.status = 'IN_STOCK' AND b.kg > 0 AND b.position_id IS NOT NULL AND b.product = ANY(:prods)
+        WHERE b.status = 'IN_STOCK' AND b.kg > 0 AND b.position_id IS NOT NULL AND b.product = ANY(CAST(:prods AS text[]))
           AND (b.last_checked_at IS NULL OR b.last_checked_at < now() - make_interval(days => :d)
                OR b.last_moisture_pct > (CASE b.product WHEN 'DRY_CHERRY' THEN 12.5 WHEN 'PARCHMENT' THEN 12.5 ELSE 12.5 END))
         ORDER BY b.last_checked_at NULLS FIRST LIMIT 60
     """, {"prods": list(MOISTURE_LIMITS), "d": every})).mappings():
-        lim = MOISTURE_LIMITS[b["product"]]
-        wet = b["m"] is not None and float(b["m"]) > lim[1]
-        watch = b["m"] is not None and float(b["m"]) > lim[0]
+        mlim = MOISTURE_LIMITS[b["product"]]
+        wet = b["m"] is not None and float(b["m"]) > mlim[1]
+        watch = b["m"] is not None and float(b["m"]) > mlim[0]
         tasks.append(_task(
             f"moist:{b['code']}", "moisture", "store", [b["code"]],
             f"Moisture check: {PNAME[b['product']]}",
@@ -745,7 +745,7 @@ async def work(db: AsyncSession = Depends(get_db_session)):
                                     f"checked {age_days(b['t'])} d ago" if b["t"] else "never checked") if x),
             b["kg"], b["t"] or b["created_at"], b["product"],
             "Too wet: re-dry and check again" if wet else "Getting damp: keep an eye on it" if watch else None,
-            "Take readings", {"readings": []}, {"limits": list(lim), "every_days": every},
+            "Take readings", {"readings": []}, {"limits": list(mlim), "every_days": every},
         ))
 
     # --- 4/5. mill runs under way

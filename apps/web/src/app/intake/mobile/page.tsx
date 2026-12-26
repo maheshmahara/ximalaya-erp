@@ -967,15 +967,17 @@ export default function FieldIntakePage() {
               )}
               {saved.deliveryMode && (
                 <p className="mt-2 text-sm text-ink">
-                  {saved.sacks ?? 0} sacks ·{' '}
-                  {saved.deliveryMode === 'OPERATOR_PICKUP'
+                  {saved.sacks ?? 0} sack{saved.sacks === 1 ? '' : 's'} ·{' '}
+                  {embed === 'store'
+                    ? 'at the store desk: the store receives it next'
+                    : saved.deliveryMode === 'OPERATOR_PICKUP'
                     ? 'our operator takes them to the collection point'
                     : saved.deliveryMode === 'FARMER_TO_POINT'
                       ? 'the farmer brings them to the collection point'
                       : `the farmer sends them to the Central store${saved.transport?.carrier ? ` by ${saved.transport.carrier}` : ''}${saved.transport?.vehicleNo ? ` (${saved.transport.vehicleNo})` : ''}: write the lot code on each sack`}
                 </p>
               )}
-              <p className="mt-2 text-sm text-ink/70">
+              <p className="xi-help mt-2 text-sm text-ink/70">
                 {online
                   ? 'Uploading now. The lot code appears in the list below once the server accepts it.'
                   : 'Kept on this tablet. It uploads automatically when the internet is back.'}

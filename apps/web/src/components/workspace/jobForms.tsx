@@ -217,84 +217,85 @@ export function useBusy() {
 
 export function DispatchForm({ t, w, done, fail }: FormProps) {
   const lots: { id: string; code: string; farmer: string; product: string; kg: number; grade: string; age_days: number }[] = t.data.lots;
-  const [from, setFrom] = useState<string | null>(t.prefill.from_location_id);
-  const [to, setTo] = useState<string | null>(t.prefill.to_location_id);
-  const [sel, setSel] = useState<Set<string>>(new Set(t.prefill.lot_ids));
+  const points = w.locations.filter((l) => l.kind === 'COLLECTION_POINT');
+  const dests = w.locations.filter((l) => l.kind !== 'COLLECTION_POINT');
+  const [from, setFrom] = useState<string | null>(t.prefill.from_location_id ?? points[0]?.id ?? null);
+  const [to, setTo] = useState<string | null>(t.prefill.to_location_id ?? dests[0]?.id ?? null);
+  const [sel, setSel] = useState<Set<string>>(new Set(t.prefill.lot_ids?.length ? t.prefill.lot_ids : lots.map((l) => l.id)));
   const [veh, setVeh] = useState(t.prefill.vehicle_no ?? '');
   const [drv, setDrv] = useState(t.prefill.driver_name ?? '');
   const [ph, setPh] = useState(t.prefill.driver_phone ?? '');
-  const [show, setShow] = useState<string | null>(null);
+  const [day, setDay] = useState(0); // reaches the store: today, tomorrow, in 2 days
   const { busy, run } = useBusy();
-  const products = Array.from(new Set(lots.map((l) => l.product)));
+  const list = [...lots].sort((a, b) => a.age_days - b.age_days);
   const chosen = lots.filter((l) => sel.has(l.id));
-  const toggle = (ids: string[], on: boolean) => {
+  const total = chosen.reduce((a, l) => a + l.kg, 0);
+  const flip = (id: string) => {
     const n = new Set(sel);
-    ids.forEach((i) => (on ? n.add(i) : n.delete(i)));
+    if (n.has(id)) n.delete(id);
+    else n.add(id);
     setSel(n);
   };
+  const pill = (on: boolean) => `min-h-9 rounded-full border px-3 text-[13px] ${on ? 'border-[#1d1d1f] bg-[#1d1d1f] font-semibold text-white' : 'border-black/10 bg-white/80 text-[#1d1d1f]'}`;
+  const field = 'h-11 w-full rounded-xl border border-black/10 bg-white/90 px-3 text-[15px] text-[#1d1d1f] focus:border-[#0a84ff] focus:outline-none';
   return (
-    <>
-      <Chips label="From" options={w.locations.filter((l) => l.kind === 'COLLECTION_POINT').map((l) => [l.id, l.name] as [string, string])} value={from} onChange={setFrom} />
-      <div className="mt-3">
-        <Chips label="To" options={w.locations.filter((l) => l.kind !== 'COLLECTION_POINT').map((l) => [l.id, l.name] as [string, string])} value={to} onChange={setTo} />
-      </div>
-      <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-xs text-muted">Pick</span>
-        <button type="button" onClick={() => setSel(new Set(lots.filter((l) => l.age_days <= 3).map((l) => l.id)))} className="min-h-9 rounded-full border border-line bg-white px-3">
-          Last 3 days
-        </button>
-        <button type="button" onClick={() => setSel(new Set(lots.map((l) => l.id)))} className="min-h-9 rounded-full border border-line bg-white px-3">
-          All {lots.length}
-        </button>
-        <button type="button" onClick={() => setSel(new Set())} className="min-h-9 rounded-full border border-line bg-white px-3">
-          None
-        </button>
-      </div>
-      <div className="mt-2 space-y-2">
-        {products.map((p) => {
-          const ls = lots.filter((l) => l.product === p);
-          const on = ls.filter((l) => sel.has(l.id));
-          return (
-            <div key={p} className="rounded-xl border border-line bg-white">
-              <div className="flex items-center gap-2 px-3 py-2">
-                <input type="checkbox" checked={on.length === ls.length} ref={(el) => { if (el) el.indeterminate = on.length > 0 && on.length < ls.length; }} onChange={(e) => toggle(ls.map((l) => l.id), e.target.checked)} className="h-5 w-5" />
+    <div className="space-y-4">
+      {(points.length > 1 || dests.length > 1) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {points.length > 1 && points.map((l) => (
+            <button key={l.id} type="button" onClick={() => setFrom(l.id)} className={pill(from === l.id)} aria-pressed={from === l.id}>{l.name}</button>
+          ))}
+          <span className="text-[#86868b]" aria-hidden>→</span>
+          {dests.map((l) => (
+            <button key={l.id} type="button" onClick={() => setTo(l.id)} className={pill(to === l.id)} aria-pressed={to === l.id}>{l.name}</button>
+          ))}
+        </div>
+      )}
+
+      <div className="overflow-hidden rounded-2xl border border-black/5 bg-white/80">
+        <div className="flex items-center justify-between border-b border-black/5 px-3 py-2 text-[13px]">
+          <span className="font-semibold text-[#1d1d1f]">{chosen.length} of {lots.length}</span>
+          <button type="button" onClick={() => setSel(chosen.length === lots.length ? new Set() : new Set(lots.map((l) => l.id)))} className="font-semibold text-[#0a66c2]">
+            {chosen.length === lots.length ? 'None' : 'All'}
+          </button>
+        </div>
+        <ul className="max-h-60 divide-y divide-black/5 overflow-y-auto">
+          {list.map((l) => (
+            <li key={l.id}>
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 px-3">
+                <input type="checkbox" checked={sel.has(l.id)} onChange={() => flip(l.id)} className="h-5 w-5 accent-[#1d1d1f]" />
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={IMG[p]} alt="" className="h-7 w-7 rounded-full" />
-                <span className="flex-1 text-sm font-semibold text-ink">
-                  {PNAME[p]} <span className="font-normal text-muted">· {on.length} of {ls.length} · {kg(on.reduce((a, l) => a + l.kg, 0))}</span>
-                </span>
-                <button type="button" onClick={() => setShow(show === p ? null : p)} className="text-xs text-gold-deep underline">
-                  {show === p ? 'hide' : 'choose'}
-                </button>
-              </div>
-              {show === p && (
-                <ul className="max-h-64 overflow-y-auto border-t border-line text-sm">
-                  {ls.map((l) => (
-                    <li key={l.id}>
-                      <label className="flex items-center gap-2 px-3 py-1.5">
-                        <input type="checkbox" checked={sel.has(l.id)} onChange={(e) => toggle([l.id], e.target.checked)} className="h-4 w-4" />
-                        <span className="flex-1 truncate">{l.farmer}</span>
-                        <span className="tabular text-muted">{kg(l.kg)}</span>
-                        <span className="w-14 text-right text-xs text-muted">{ago(l.age_days)}</span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          );
-        })}
+                <img src={IMG[l.product]} alt="" className="h-6 w-6 rounded-full" />
+                <span className="min-w-0 flex-1 truncate text-[14px] text-[#1d1d1f]">{l.farmer}</span>
+                <span className="text-[12px] text-[#86868b]">{ago(l.age_days)}</span>
+                <span className="w-16 text-right text-[14px] font-medium tabular-nums text-[#1d1d1f]">{kg(l.kg)}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
       </div>
-      <div className="mt-3 grid gap-2 sm:grid-cols-3">
-        <Txt label="Vehicle no." value={veh} onChange={setVeh} />
-        <Txt label="Driver" value={drv} onChange={setDrv} />
-        <Txt label="Driver phone" value={ph} onChange={setPh} />
+
+      <div className="grid gap-2 sm:grid-cols-3">
+        <input value={veh} onChange={(e) => setVeh(e.target.value.slice(0, 32))} placeholder="Vehicle no." aria-label="Vehicle number" className={field} />
+        <input value={drv} onChange={(e) => setDrv(e.target.value.slice(0, 80))} placeholder="Driver" aria-label="Driver" className={field} />
+        <input value={ph} inputMode="tel" onChange={(e) => setPh(e.target.value.replace(/[^0-9+]/g, '').slice(0, 16))} placeholder="Driver phone" aria-label="Driver phone" className={field} />
       </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="mr-1 text-[13px] text-[#6e6e73]">Reaches the store</span>
+        {['Today', 'Tomorrow', 'In 2 days'].map((l, i) => (
+          <button key={l} type="button" onClick={() => setDay(i)} className={pill(day === i)} aria-pressed={day === i}>{l}</button>
+        ))}
+      </div>
+
       <Go
         busy={busy}
         disabled={!from || !to || chosen.length === 0}
         onClick={() =>
           run(async () => {
+            const at = new Date();
+            at.setDate(at.getDate() + day);
+            if (day > 0) at.setHours(12, 0, 0, 0);
             const r = await post('/api/procurement/transfers', {
               client_ref: ref(),
               from_location_id: from,
@@ -302,15 +303,16 @@ export function DispatchForm({ t, w, done, fail }: FormProps) {
               vehicle_no: veh || null,
               driver_name: drv || null,
               driver_phone: ph || null,
+              expected_at: at.toISOString(),
               items: chosen.map((l) => ({ lot_id: l.id, keep_separate: false })),
             });
-            done(`${r.code} is on the road with ${chosen.length} deliveries (${kg(chosen.reduce((a, l) => a + l.kg, 0))}).`, [r.code]);
+            done(`${r.code} is on the road · ${chosen.length} deliveries, ${kg(total)}. The store receives it next.`, [r.code]);
           }, fail)
         }
       >
-        Send {chosen.length} deliveries · {kg(chosen.reduce((a, l) => a + l.kg, 0), 0)}
+        Send {chosen.length} · {kg(total, 0)}
       </Go>
-    </>
+    </div>
   );
 }
 

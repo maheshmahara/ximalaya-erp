@@ -116,6 +116,7 @@ class DispatchIn(BaseModel):
     driver_phone: Optional[str] = Field(default=None, max_length=16)
     seal_no: Optional[str] = Field(default=None, max_length=32)
     notes: Optional[str] = Field(default=None, max_length=300)
+    expected_at: Optional[datetime] = None          # when the truck should reach the store (Delivery schedule)
     items: List[DispatchItem] = Field(..., min_length=1, max_length=500)
 
 
@@ -150,11 +151,11 @@ async def dispatch(body: DispatchIn, db: AsyncSession = Depends(get_db_session))
     code = await next_code(db, "consignments", "CON")
     cid = (await db.execute(text("""
         INSERT INTO consignments (code, from_location_id, to_location_id, vehicle_no, driver_name, driver_phone,
-                                  seal_no, notes, client_ref)
-        VALUES (:code, :f, :t, :v, :dn, :dp, :seal, :notes, :cref) RETURNING id
+                                  seal_no, notes, client_ref, expected_at)
+        VALUES (:code, :f, :t, :v, :dn, :dp, :seal, :notes, :cref, :exp) RETURNING id
     """), {"code": code, "f": body.from_location_id, "t": body.to_location_id, "v": body.vehicle_no,
            "dn": body.driver_name, "dp": body.driver_phone, "seal": body.seal_no, "notes": body.notes,
-           "cref": body.client_ref})).scalar()
+           "cref": body.client_ref, "exp": body.expected_at})).scalar()
     sep = {str(i.lot_id): i.keep_separate for i in body.items}
     for l in lots:
         await db.execute(text("""

@@ -54,7 +54,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOp
       setErr(null);
       return d;
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Could not load the jobs');
+      setErr('Could not load the jobs from the server.');
       return null;
     }
   }, []);
@@ -218,7 +218,14 @@ export function ProcessSheet({ open, titles, onClose, onSaved }: { open: SheetOp
               <span className="min-w-0 flex-1">{done}</span>
             </div>
           )}
-          {err && <p className="ps-error">{err}</p>}
+          {err && (
+            <p className="ps-error flex items-center justify-between gap-3">
+              {err}
+              <button type="button" onClick={() => load()} className="font-semibold underline">
+                Try again
+              </button>
+            </p>
+          )}
 
           {isIntake && mode === 'green' && (
             <GreenPurchase

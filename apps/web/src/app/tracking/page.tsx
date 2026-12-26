@@ -723,7 +723,7 @@ export default function TrackingPage() {
             }}
             onScreen={(scr, from) => {
               pop.close();
-              setSheet({ step: 'intake', mode: scr === 'intake-store' ? 'store' : 'point', from });
+              setSheet({ step: 'intake', mode: scr === 'intake-store' ? 'farmer' : 'point', from });
             }}
             onEnter={pop.keep}
             onLeave={() => pop.hide()}

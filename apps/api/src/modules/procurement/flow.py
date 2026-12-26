@@ -610,7 +610,7 @@ async def work(db: AsyncSession = Depends(get_db_session)):
     # --- 1. send deliveries from the collection point
     lots = (await q("""
         SELECT l.id, l.master_lot_code AS code, l.raw_variety AS product, l.net_weight_kg AS kg, l.intake_timestamp AS t,
-               l.assigned_grade AS grade, s.full_name
+               l.assigned_grade AS grade, l.sacks, l.delivery_mode, s.full_name, s.phone_number
         FROM intake_lots l JOIN suppliers s ON s.id = l.supplier_id
         WHERE l.lot_state = 'AT_COLLECTION' ORDER BY l.intake_timestamp DESC LIMIT 400
     """)).mappings().all()
@@ -636,13 +636,15 @@ async def work(db: AsyncSession = Depends(get_db_session)):
              # pre-select what came in during the last 3 days
              "lot_ids": [str(l["id"]) for l in lots if (age_days(l["t"]) or 0) <= 3]},
             {"lots": [{"id": str(l["id"]), "code": l["code"], "farmer": l["full_name"], "product": l["product"], "kg": f(l["kg"]),
-                       "grade": l["grade"], "age_days": age_days(l["t"])} for l in lots],
+                       "grade": l["grade"], "age_days": age_days(l["t"]), "sacks": l["sacks"], "phone": l["phone_number"],
+                       "by": "farmer" if l["delivery_mode"] == "FARMER_TO_POINT" else "point"} for l in lots],
              "total": total},
         ))
 
     # --- 2. receive what is on the road
     cons = (await q("""
-        SELECT c.id, c.code, c.dispatched_at, c.vehicle_no, c.driver_name, c.carrier, c.kind, c.expected_at, c.to_location_id, COALESCE(a.name, 'Farmer, direct') AS frm, b.name AS dest
+        SELECT c.id, c.code, c.dispatched_at, c.vehicle_no, c.driver_name, c.driver_phone, c.carrier, c.kind, c.sacks, c.expected_at, c.to_location_id,
+               COALESCE(a.name, 'Farmer, direct') AS frm, b.name AS dest
         FROM consignments c LEFT JOIN stock_locations a ON a.id = c.from_location_id JOIN stock_locations b ON b.id = c.to_location_id
         WHERE c.status = 'DISPATCHED' ORDER BY c.dispatched_at
     """)).mappings().all()
@@ -662,7 +664,10 @@ async def work(db: AsyncSession = Depends(get_db_session)):
             items[0]["raw_variety"] if items else None, f"On the road {a:.0f} days" if a > 2 else None, "Weigh in and place",
             {"weights": {str(i["intake_lot_id"]): f(i["sent_kg"]) for i in items},
              "places": {g["key"]: g["suggested"] for g in pg["groups"] if g["suggested"]}},
-            {"id": str(c["id"]), "location_id": str(c["to_location_id"]), "needs_place": pg["needs_place"], "groups": pg["groups"], "items": [{"lot_id": str(i["intake_lot_id"]), "code": i["master_lot_code"], "product": i["raw_variety"],
+            {"id": str(c["id"]), "code": c["code"], "location_id": str(c["to_location_id"]), "needs_place": pg["needs_place"],
+             "trip": {"kind": c["kind"], "vehicle_no": c["vehicle_no"], "driver_name": c["driver_name"], "driver_phone": c["driver_phone"],
+                      "carrier": c["carrier"], "sacks": c["sacks"], "from": c["frm"], "to": c["dest"],
+                      "left_at": iso(c["dispatched_at"]), "expected_at": iso(c["expected_at"])}, "groups": pg["groups"], "items": [{"lot_id": str(i["intake_lot_id"]), "code": i["master_lot_code"], "product": i["raw_variety"],
                                             "farmer": i["full_name"], "sent_kg": f(i["sent_kg"])} for i in items]},
         ))
 

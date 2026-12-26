@@ -17,7 +17,7 @@ import { DeliveryFlow } from './DeliveryFlow';
 export const ORDER: StageKey[] = ['intake', 'transit', 'store', 'raw', 'wet', 'dry', 'green', 'rest', 'cupping', 'ready', 'packed'];
 const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 const nn = (n: number) => String(n + 1).padStart(2, '0');
-const MODE_NAME = { store: 'Store desk', point: 'Collection point', green: 'Green bean' } as const;
+const MODE_NAME = { farmer: 'Farmer', point: 'Collection point', green: 'Green bean' } as const;
 
 const inStep = (k: StageKey, t: Task) => !!FORMS[t.type] && RULES[k].routes.some((r) => r.job && r.job.stages.includes(t.stage) && r.job.types.includes(t.type));
 const routeOf = (k: StageKey, t: Task) => RULES[k].routes.find((r) => r.job && r.job.stages.includes(t.stage) && r.job.types.includes(t.type));
@@ -26,7 +26,7 @@ export interface SheetOpen {
   step: StageKey;
   /** open on this branch's first job (e.g. "receive"), or the intake mode */
   route?: string;
-  mode?: 'store' | 'point' | 'green';
+  mode?: 'farmer' | 'point' | 'green';
   from?: DOMRect | null;
 }
 
@@ -38,15 +38,15 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
   const [openId, setOpenId] = useState<string | null>(null);
   const [later, setLater] = useState<string[]>([]);
   const [done, setDone] = useState<string | null>(null);
-  const [mode, setMode] = useState<'store' | 'point' | 'green'>(() => {
+  const [mode, setMode] = useState<'farmer' | 'point' | 'green'>(() => {
     if (open.mode) return open.mode;
     try {
       const m = localStorage.getItem('xi_intake_mode');
-      if (m === 'store' || m === 'point' || m === 'green') return m;
+      if (m === 'farmer' || m === 'point') return m;
     } catch {
       /* no storage */
     }
-    return 'store';
+    return 'farmer';
   });
   const [pickMode, setPickMode] = useState(false);
   const [frame, setFrame] = useState(0); // a fresh intake form after each save
@@ -90,6 +90,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
   const isDelivery = k === 'transit';
   const focused = isIntake || isDelivery; // a step of its own: no 01-11 rail, no Back/Next, sheet fits the form
   const dispatch = isDelivery ? (per.transit ?? []).find((t) => t.type === 'dispatch') ?? null : null;
+  const onroad = isDelivery ? all.filter((t) => t.type === 'receive' && t.stage === 'transit') : [];
   const isEnd = k === 'packed';
 
   const closeToRef = useRef<(k: StageKey) => void>(() => undefined);
@@ -123,7 +124,8 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
       onSaved();
       // saved: leave the sheet and point at where the coffee goes next on the roadmap
       // (collection point: the delivery; store desk: the store receives it)
-      closeToRef.current(modeRef.current === 'point' ? 'transit' : 'store');
+      // farmer or collection point: either way the trip to the store is planned next
+      closeToRef.current('transit');
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
@@ -232,7 +234,7 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
                 </button>
                 {pickMode && (
                   <div role="menu" className="ps-modemenu">
-                    {(['store', 'point', 'green'] as const).map((m) => (
+                    {(['farmer', 'point'] as const).map((m) => (
                       <button
                         key={m}
                         type="button"
@@ -341,13 +343,13 @@ export function ProcessSheet({ open, titles, onClose, onSaved, onIntakeDone }: {
 
           {!isIntake && !w && !err && <p className="ps-muted py-16 text-center">Loading…</p>}
 
-          {isDelivery && w && dispatch && (
-            <DeliveryFlow key={dispatch.id} t={dispatch} w={w} onSent={() => { onSaved(); closeTo('store'); }} />
+          {isDelivery && w && (dispatch || onroad.length > 0) && (
+            <DeliveryFlow key={dispatch?.id ?? 'road'} t={dispatch} onroad={onroad} w={w} onSent={() => { onSaved(); closeTo('store'); }} />
           )}
-          {isDelivery && w && !dispatch && (
+          {isDelivery && w && !dispatch && onroad.length === 0 && (
             <div className="ps-empty !py-10">
               <span className="ps-tick h-11 w-11 text-[18px]">✓</span>
-              <p className="mt-3 text-[17px] font-semibold text-[#1d1d1f]">Nothing waiting at the collection point</p>
+              <p className="mt-3 text-[17px] font-semibold text-[#1d1d1f]">Nothing to send, nothing on the way</p>
               <button type="button" onClick={close} className="ps-btn-quiet mt-5">
                 Close
               </button>

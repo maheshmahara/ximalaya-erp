@@ -117,6 +117,9 @@ class DispatchIn(BaseModel):
     seal_no: Optional[str] = Field(default=None, max_length=32)
     notes: Optional[str] = Field(default=None, max_length=300)
     expected_at: Optional[datetime] = None          # when the truck should reach the store (Delivery schedule)
+    kind: Literal["TRUCK", "BUS", "FARMER"] = "TRUCK"   # our truck, a bus or jeep, or the farmer brings it
+    carrier: Optional[str] = Field(default=None, max_length=80)   # bus / jeep name
+    sacks: Optional[int] = Field(default=None, ge=0, le=100000)
     items: List[DispatchItem] = Field(..., min_length=1, max_length=500)
 
 
@@ -151,11 +154,13 @@ async def dispatch(body: DispatchIn, db: AsyncSession = Depends(get_db_session))
     code = await next_code(db, "consignments", "CON")
     cid = (await db.execute(text("""
         INSERT INTO consignments (code, from_location_id, to_location_id, vehicle_no, driver_name, driver_phone,
-                                  seal_no, notes, client_ref, expected_at)
-        VALUES (:code, :f, :t, :v, :dn, :dp, :seal, :notes, :cref, :exp) RETURNING id
+                                  seal_no, notes, client_ref, expected_at, kind, carrier, sacks)
+        VALUES (:code, :f, :t, :v, :dn, :dp, :seal, :notes, :cref, :exp, :kind, :car,
+                COALESCE(CAST(:sacks AS int), (SELECT SUM(sacks) FROM intake_lots WHERE id = ANY(CAST(:ids AS uuid[]))))) RETURNING id
     """), {"code": code, "f": body.from_location_id, "t": body.to_location_id, "v": body.vehicle_no,
            "dn": body.driver_name, "dp": body.driver_phone, "seal": body.seal_no, "notes": body.notes,
-           "cref": body.client_ref, "exp": body.expected_at})).scalar()
+           "cref": body.client_ref, "exp": body.expected_at, "kind": body.kind, "car": body.carrier, "sacks": body.sacks,
+           "ids": ids})).scalar()
     sep = {str(i.lot_id): i.keep_separate for i in body.items}
     for l in lots:
         await db.execute(text("""

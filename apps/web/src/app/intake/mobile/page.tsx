@@ -550,7 +550,7 @@ export default function FieldIntakePage() {
   const [driverPhone, setDriverPhone] = useState('');
   const [arriveIn, setArriveIn] = useState(0); // days from today
   // inside the Workspace (an embedded panel): 'point' = at a collection point, 'store' = farmer at the store desk
-  const [embed, setEmbed] = useState<null | 'point' | 'store'>(null);
+  const [embed, setEmbed] = useState<null | 'point' | 'farmer'>(null); // inside the process sheet: by the farmer, or at a collection point
   const [apple, setApple] = useState(false); // light step-screen look, opened from the Process roadmap
   const [glass, setGlass] = useState(false); // inside the process sheet: clear, no title of its own
   const rootRef = useRef<HTMLDivElement>(null);
@@ -577,7 +577,7 @@ export default function FieldIntakePage() {
     };
   }, [glass]);
   useEffect(() => {
-    if (window.location.pathname.startsWith('/intake/embed')) setEmbed(new URLSearchParams(window.location.search).get('mode') === 'store' ? 'store' : 'point');
+    if (window.location.pathname.startsWith('/intake/embed')) setEmbed(['farmer', 'store'].includes(new URLSearchParams(window.location.search).get('mode') ?? '') ? 'farmer' : 'point');
     const th = new URLSearchParams(window.location.search).get('theme');
     setApple(th === 'apple' || th === 'glass');
     if (th === 'glass') {
@@ -799,17 +799,13 @@ export default function FieldIntakePage() {
     setAdvInput('');
     setRateHint(own ? `Last agreed with ${farmer?.full_name.split(' ')[0]}: रु ${own}/kg` : last ? `Last rate used: रु ${last}/kg` : null);
     const dm = (farmer ? readCache<DeliveryMode | null>(`xcc_deliv_${farmer.id}`, null) : null) ?? readCache<DeliveryMode>('xcc_deliv_last', 'FARMER_TO_POINT');
-    setDelivMode(embed === 'store' ? 'FARMER_TO_STORE' : dm);
+    // in the process sheet the trip to the store is planned on the next step (Delivery & schedule)
+    setDelivMode(embed === 'farmer' ? 'FARMER_TO_POINT' : embed === 'point' ? 'OPERATOR_PICKUP' : dm);
     const tr = farmer ? readCache<{ carrier?: string; vehicleNo?: string; driverPhone?: string } | null>(`xcc_transport_${farmer.id}`, null) : null;
     setCarrier(tr?.carrier ?? '');
     setVehicleNo(tr?.vehicleNo ?? '');
     setDriverPhone(tr?.driverPhone ?? '');
     setArriveIn(0);
-    if (embed === 'store') {
-      setCarrier('Store desk');
-      setVehicleNo('');
-      setDriverPhone('');
-    }
   }, [farmer, variety, embed]);
   // about 60 kg per sack until the operator changes it
   useEffect(() => {
@@ -941,7 +937,7 @@ export default function FieldIntakePage() {
       </div>
 
       <div className={`relative mt-6 ${glass ? 'hidden' : ''}`}>
-        <div className="text-[11px] uppercase tracking-[0.22em] text-night-muted">Ximalaya · {embed === 'store' ? 'Store desk' : 'Collection point'}</div>
+        <div className="text-[11px] uppercase tracking-[0.22em] text-night-muted">Ximalaya · {embed === 'farmer' ? 'Farmer' : 'Collection point'}</div>
         <h1 className="gold-text mt-1 font-display text-4xl">Field intake</h1>
         <p className="mt-1 text-sm text-night-text">{productLabel}</p>
       </div>
@@ -991,8 +987,8 @@ export default function FieldIntakePage() {
               {saved.deliveryMode && (
                 <p className="mt-2 text-sm text-ink">
                   {saved.sacks ?? 0} sack{saved.sacks === 1 ? '' : 's'} ·{' '}
-                  {embed === 'store'
-                    ? 'at the store desk: the store receives it next'
+                  {embed
+                    ? 'waiting for its delivery: plan it on Delivery & schedule'
                     : saved.deliveryMode === 'OPERATOR_PICKUP'
                     ? 'our operator takes them to the collection point'
                     : saved.deliveryMode === 'FARMER_TO_POINT'
@@ -1462,18 +1458,13 @@ export default function FieldIntakePage() {
               {/* How the sacks reach us */}
               <div className="mt-4 rounded-2xl border border-gold/40 bg-white/70 p-4">
                 <div className="flex items-center gap-2 text-sm font-semibold text-ink">
-                  Getting the sacks to us
+                  {embed ? 'Sacks' : 'Getting the sacks to us'}
                   <Hint label="What happens next">
                     Collection point: the delivery waits there until a truck takes it. Sent to the store: the store sees it on the Delivery
                     schedule as on its way, and puts it in a store place when it arrives.
                   </Hint>
                 </div>
-                {embed === 'store' && (
-                  <p className="xi-help mt-2 rounded-xl bg-gold-soft px-3 py-2 text-sm text-ink">
-                    The farmer is here at the store desk. After saving, weigh it in and put it in a box: the Workspace opens that step next.
-                  </p>
-                )}
-                <div className={`mt-2 grid gap-2 sm:grid-cols-3 ${embed === 'store' ? 'hidden' : ''}`}>
+                <div className={`mt-2 grid gap-2 sm:grid-cols-3 ${embed ? 'hidden' : ''}`}>
                   {DELIVERY_MODES.map((m) => (
                     <button
                       key={m.value}
@@ -1499,7 +1490,7 @@ export default function FieldIntakePage() {
                     +
                   </button>
                 </div>
-                {delivMode === 'FARMER_TO_STORE' && embed !== 'store' && (
+                {delivMode === 'FARMER_TO_STORE' && !embed && (
                   <div className="mt-3 grid gap-2 sm:grid-cols-3">
                     <label className="text-xs text-muted">
                       Bus / jeep

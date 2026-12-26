@@ -7,6 +7,7 @@
  */
 import { RULES, useHoverPopover } from '@/components/tracking/routes';
 import { BubbleMenu } from '@/components/tracking/BubbleMenu';
+import { GuidedDesk } from '@/components/tracking/GuidedDesk';
 import type { Work } from '@/components/workspace/jobForms';
 import { IntakeSheet } from '@/components/tracking/IntakeSheet';
 import { StepSheet, type StepTarget } from '@/components/tracking/StepSheet';
@@ -586,6 +587,8 @@ export default function TrackingPage() {
   }, [pop]);
 
   const [work, setWork] = useState<Work | null>(null);
+  const [view, setView] = useState<'map' | 'steps'>('map');
+  const [deskAt, setDeskAt] = useState<StageKey | null>(null);
   const load = useCallback(() => {
     api<Work>('/api/procurement/flow/work').then(setWork).catch(() => undefined);
     api<Overview>('/api/procurement/flow/overview')
@@ -599,6 +602,7 @@ export default function TrackingPage() {
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     const st = p.get('stage') as StageKey | null;
+    if (p.get('view') === 'steps') setView('steps');
     if (st) setActive(st);
     const c = p.get('code');
     if (c) setCode(c.toUpperCase());
@@ -678,36 +682,54 @@ export default function TrackingPage() {
         {!ov && !err && <p className="mt-8 text-center text-sm text-muted">Loading the roadmap…</p>}
 
         {ov && (
-          <section className="glass mt-6 rounded-3xl px-4 py-6 sm:px-6">
+          <div className="mt-6 flex justify-center">
+            <div className="desk-seg" role="tablist" aria-label="View">
+              {([['map', 'Roadmap'], ['steps', 'Step by step']] as const).map(([v, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === v}
+                  onClick={() => {
+                    setView(v);
+                    pop.close();
+                    const u = new URL(window.location.href);
+                    if (v === 'steps') u.searchParams.set('view', 'steps');
+                    else u.searchParams.delete('view');
+                    window.history.replaceState(null, '', u);
+                  }}
+                  className={view === v ? 'is-on' : ''}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {ov && view === 'map' && (
+          <section className="glass mt-4 rounded-3xl px-4 py-6 sm:px-6">
             <Roadmap stages={ov.stages} active={active} onPick={pick} hover={hover} />
+          </section>
+        )}
+        {ov && view === 'steps' && (
+          <section className="mt-4">
+            <GuidedDesk titles={Object.fromEntries(ov.stages.map((x) => [x.key, x.title]))} start={deskAt} onSaved={load} />
           </section>
         )}
       </div>
       {code && <JourneySheet code={code} onClose={() => setCode(null)} onOpen={open} />}
-      {ov && pop.open && anchor && (() => {
+      {ov && view === 'map' && pop.open && anchor && (() => {
         const k = pop.open;
         const routes = RULES[k].routes;
         const tasksOf = (r: (typeof routes)[number]) => (work?.tasks ?? []).filter((t) => r.job && r.job.stages.includes(t.stage) && r.job.types.includes(t.type));
         const counts = Object.fromEntries(routes.map((r) => [r.key, tasksOf(r).length]));
         const all = new Set(routes.flatMap((r) => tasksOf(r).map((t) => t.id)));
         const stTitle = ov.stages.find((x) => x.key === k)?.title ?? '';
-        const openTodo = (from: DOMRect) => {
+        const openTodo = () => {
           pop.close();
-          const jobs = routes.filter((r) => r.job);
-          if (!jobs.length || (all.size === 0 && routes.some((r) => r.screen))) {
-            const scr = routes.find((r) => r.screen)?.screen;
-            if (scr) return setSheet({ mode: scr === 'intake-store' ? 'store' : 'point', from });
-          }
-          setJob({
-            target: {
-              stages: Array.from(new Set(jobs.flatMap((r) => r.job!.stages))),
-              types: Array.from(new Set(jobs.flatMap((r) => r.job!.types))) as StepTarget['types'],
-              title: `To do · ${stTitle}`,
-              step: STATION[k].step,
-              href: jobs[0]?.href,
-            },
-            from,
-          });
+          setDeskAt(k);
+          setView('steps');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
         };
         return (
           <BubbleMenu
